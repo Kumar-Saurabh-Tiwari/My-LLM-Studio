@@ -1,11 +1,12 @@
 import { NavLink, Route, Routes } from "react-router-dom";
-import { Bot, BookOpen, Boxes, ChartNoAxesCombined, Code2, FileScan, LayoutDashboard, MessageSquareText, Settings as SettingsIcon, Sparkles, Workflow } from "lucide-react";
+import { Bot, BookOpen, Boxes, ChartNoAxesCombined, Code2, FileScan, LayoutDashboard, MessageSquareText, Settings as SettingsIcon, Sparkles, WandSparkles, Workflow } from "lucide-react";
 import Dashboard from "./pages/Dashboard";
 import Models from "./pages/Models";
 import Chat from "./pages/Chat";
 import Workspaces from "./pages/Workspaces";
 import Help from "./pages/Help";
 import Settings from "./pages/Settings";
+import PromptGenerator from "./pages/PromptGenerator";
 
 const links = [
   ["/", "Dashboard", LayoutDashboard],
@@ -16,6 +17,7 @@ const links = [
   ["/code", "Code Assistant", Code2],
   ["/documents", "Document Intelligence", Bot],
   ["/tools", "AI Tools", Sparkles],
+  ["/prompt-generator", "Prompt Generator", WandSparkles],
   ["/agents", "AI Agents", Workflow],
   ["/help", "Help & Docs", BookOpen],
   ["/settings", "Settings", SettingsIcon]
@@ -41,6 +43,7 @@ export default function App() {
           <Route path="/code" element={<Workspaces kind="Code Assistant" />} />
           <Route path="/documents" element={<Workspaces kind="Document Intelligence" />} />
           <Route path="/tools" element={<Workspaces kind="AI Tools" />} />
+          <Route path="/prompt-generator" element={<PromptGenerator />} />
           <Route path="/agents" element={<Workspaces kind="AI Agents" />} />
           <Route path="/settings" element={<Settings />} />
         </Routes>

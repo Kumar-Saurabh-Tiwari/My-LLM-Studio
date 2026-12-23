@@ -1,4 +1,4 @@
-import { FormEvent, useState } from "react";
+import { FormEvent, useEffect, useState } from "react";
 import { CheckCircle2, FileImage, FileText, LoaderCircle, ScanLine, UploadCloud, X } from "lucide-react";
 
 export default function Workspaces({ kind }: { kind: string }) {
@@ -8,6 +8,15 @@ export default function Workspaces({ kind }: { kind: string }) {
   const [busy, setBusy] = useState(false);
   const [files, setFiles] = useState<File[]>([]);
   const [dragging, setDragging] = useState(false);
+  const [previewUrls, setPreviewUrls] = useState<string[]>([]);
+  const [selectedIndex, setSelectedIndex] = useState(0);
+
+  useEffect(() => {
+    const urls = files.map((file) => file.type.startsWith("image/") ? URL.createObjectURL(file) : "");
+    setPreviewUrls(urls);
+    setSelectedIndex((current) => files.length ? Math.min(current, files.length - 1) : 0);
+    return () => urls.forEach((url) => url && URL.revokeObjectURL(url));
+  }, [files]);
 
   const addFiles = (incoming: FileList | null) => {
     if (!incoming) return;
@@ -46,7 +55,8 @@ export default function Workspaces({ kind }: { kind: string }) {
             onDrop={(event) => { event.preventDefault(); setDragging(false); addFiles(event.dataTransfer.files); }}
           >
             <input type="file" multiple accept=".pdf,.png,.jpg,.jpeg" onChange={(event) => addFiles(event.target.files)} />
-            {busy ? <div className="scan-stage"><div className="scan-page"><div className="scan-line"/></div><ScanLine size={24}/><b>Scanning documents</b><span>Running local OCR...</span></div> :
+            {busy ? <div className="scan-stage"><div className="scan-preview">{previewUrls[selectedIndex] ? <img src={previewUrls[selectedIndex]} alt="Document being scanned"/> : <div className="scan-page"/>}<div className="scan-line"/></div><ScanLine size={24}/><b>Scanning documents</b><span>Running local OCR...</span></div> :
+              previewUrls[selectedIndex] ? <div className="ocr-large-preview"><img src={previewUrls[selectedIndex]} alt={`Preview of ${files[selectedIndex]?.name}`}/><div className="preview-label"><b>{files[selectedIndex]?.name}</b><span>Click queue item to change preview</span></div></div> :
               <><div className="upload-icon"><UploadCloud size={28}/></div><h2>{dragging ? "Release to add" : "Drop documents here"}</h2><p>PDF, PNG, JPG or JPEG · up to 10 files</p><span className="browse-button">Browse files</span></>}
           </label>
           <div className="ocr-privacy"><CheckCircle2 size={16}/><div><b>Private by default</b><span>Files are processed locally and not sent to a cloud service.</span></div></div>
@@ -55,7 +65,11 @@ export default function Workspaces({ kind }: { kind: string }) {
           <div className="ocr-panel-heading"><div><p>Queue</p><h2>{files.length ? `${files.length} document${files.length === 1 ? "" : "s"}` : "No documents"}</h2></div>{files.length > 0 && <button type="button" className="text-button" onClick={() => setFiles([])}>Clear all</button>}</div>
           <div className="ocr-file-list">
             {!files.length && <div className="ocr-empty"><FileText size={26}/><b>Your scan queue is empty</b><span>Add one or more documents to begin.</span></div>}
-            {files.map((file, index) => <div className="ocr-file" key={`${file.name}-${index}`}><div className="file-icon">{file.type.includes("pdf") ? <FileText size={20}/> : <FileImage size={20}/>}</div><div><b>{file.name}</b><span>{(file.size / 1024 / 1024).toFixed(2)} MB · {file.type.includes("pdf") ? "PDF" : "Image"}</span></div>{busy ? <LoaderCircle className="spin" size={18}/> : <button type="button" className="icon-button" aria-label={`Remove ${file.name}`} onClick={() => setFiles((current) => current.filter((_, i) => i !== index))}><X size={16}/></button>}</div>)}
+            {files.map((file, index) => <button type="button" className={`ocr-file ${busy ? "active" : ""} ${selectedIndex === index ? "selected" : ""}`} key={`${file.name}-${index}`} onClick={() => setSelectedIndex(index)}>
+              {file.type.startsWith("image/") ? <div className="ocr-thumb"><img src={previewUrls[index]} alt={`Preview of ${file.name}`}/>{busy && <div className="thumb-scan-line"/>}</div> : <div className="file-icon">{file.type.includes("pdf") ? <FileText size={20}/> : <FileImage size={20}/>}</div>}
+              <div><b>{file.name}</b><span>{(file.size / 1024 / 1024).toFixed(2)} MB · {file.type.includes("pdf") ? "PDF" : "Image"}</span></div>
+              {busy ? <LoaderCircle className="spin" size={18}/> : <span className="icon-button" role="button" aria-label={`Remove ${file.name}`} onClick={(event) => { event.stopPropagation(); setFiles((current) => current.filter((_, i) => i !== index)); }}><X size={16}/></span>}
+            </button>)}
           </div>
           <button className="ocr-run" disabled={!files.length || busy}>{busy ? <><LoaderCircle className="spin" size={18}/>Scanning...</> : <><ScanLine size={18}/>Extract text</>}</button>
         </div>
