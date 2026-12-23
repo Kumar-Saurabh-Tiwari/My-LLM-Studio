@@ -1,0 +1,50 @@
+import { NavLink, Route, Routes } from "react-router-dom";
+import { Bot, BookOpen, Boxes, ChartNoAxesCombined, Code2, FileScan, LayoutDashboard, MessageSquareText, Settings as SettingsIcon, Sparkles, Workflow } from "lucide-react";
+import Dashboard from "./pages/Dashboard";
+import Models from "./pages/Models";
+import Chat from "./pages/Chat";
+import Workspaces from "./pages/Workspaces";
+import Help from "./pages/Help";
+import Settings from "./pages/Settings";
+
+const links = [
+  ["/", "Dashboard", LayoutDashboard],
+  ["/models", "Model Manager", Boxes],
+  ["/chat", "AI Chat", MessageSquareText],
+  ["/ocr", "OCR Scanner", FileScan],
+  ["/analyze", "AI Analyzer", ChartNoAxesCombined],
+  ["/code", "Code Assistant", Code2],
+  ["/documents", "Document Intelligence", Bot],
+  ["/tools", "AI Tools", Sparkles],
+  ["/agents", "AI Agents", Workflow],
+  ["/help", "Help & Docs", BookOpen],
+  ["/settings", "Settings", SettingsIcon]
+] as const;
+
+export default function App() {
+  return (
+    <div className="app-shell">
+      <aside>
+        <div className="brand"><span>LA</span><b>LocalAI Studio</b></div>
+        <nav>{links.map(([to, label, Icon]) => (
+          <NavLink key={to} to={to} end={to === "/"}><Icon size={18} /><span>{label}</span></NavLink>
+        ))}</nav>
+      </aside>
+      <main>
+        <Routes>
+          <Route path="/" element={<Dashboard />} />
+          <Route path="/models" element={<Models />} />
+          <Route path="/chat" element={<Chat />} />
+          <Route path="/help" element={<Help />} />
+          <Route path="/ocr" element={<Workspaces kind="OCR Scanner" />} />
+          <Route path="/analyze" element={<Workspaces kind="AI Analyzer" />} />
+          <Route path="/code" element={<Workspaces kind="Code Assistant" />} />
+          <Route path="/documents" element={<Workspaces kind="Document Intelligence" />} />
+          <Route path="/tools" element={<Workspaces kind="AI Tools" />} />
+          <Route path="/agents" element={<Workspaces kind="AI Agents" />} />
+          <Route path="/settings" element={<Settings />} />
+        </Routes>
+      </main>
+    </div>
+  );
+}
