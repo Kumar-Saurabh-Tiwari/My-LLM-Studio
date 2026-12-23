@@ -1,5 +1,5 @@
 import { FormEvent, useEffect, useState } from "react";
-import { Check, Copy, WandSparkles } from "lucide-react";
+import { Check, Copy, LoaderCircle, WandSparkles } from "lucide-react";
 
 type SettingsData = { defaultModel: string; availableModels: string[] };
 
@@ -15,6 +15,19 @@ export default function PromptGenerator() {
   const [output, setOutput] = useState("");
   const [busy, setBusy] = useState(false);
   const [copied, setCopied] = useState(false);
+  const [elapsed, setElapsed] = useState(0);
+  const [stage, setStage] = useState(0);
+
+  const processingStages = ["Understanding your goal", "Structuring instructions", "Refining constraints", "Formatting final prompt"];
+
+  useEffect(() => {
+    if (!busy) return;
+    setElapsed(0);
+    setStage(0);
+    const timer = window.setInterval(() => setElapsed((value) => value + 1), 1000);
+    const stageTimer = window.setInterval(() => setStage((value) => (value + 1) % processingStages.length), 2200);
+    return () => { window.clearInterval(timer); window.clearInterval(stageTimer); };
+  }, [busy]);
 
   useEffect(() => {
     fetch("/api/settings").then((response) => response.json()).then((settings: SettingsData) => {
@@ -70,11 +83,16 @@ export default function PromptGenerator() {
           <label>Tone<select value={tone} onChange={(event) => setTone(event.target.value)}>{["Professional", "Friendly", "Concise", "Creative", "Technical", "Formal"].map((item) => <option key={item}>{item}</option>)}</select></label>
         </div>
         <label>Generate with<select value={model} onChange={(event) => setModel(event.target.value)}>{models.map((item) => <option key={item}>{item}</option>)}</select></label>
-        <button className="prompt-run" disabled={!goal.trim() || !model || busy}><WandSparkles size={18}/>{busy ? "Generating..." : "Generate prompt"}</button>
+        <button className="prompt-run" disabled={!goal.trim() || !model || busy}><WandSparkles size={18}/>        {busy ? <><LoaderCircle className="spin" size={18}/>Processing...</> : <><WandSparkles size={18}/>Generate prompt</>}</button>
       </form>
       <article className="card prompt-result">
         <div className="prompt-result-heading"><div><p>Generated result</p><h2>Ready prompt</h2></div>{output && <button type="button" className="secondary-button" onClick={copy}>{copied ? <Check size={16}/> : <Copy size={16}/>} {copied ? "Copied" : "Copy"}</button>}</div>
-        {output ? <pre>{output}</pre> : <div className="prompt-empty"><WandSparkles size={30}/><b>Your optimized prompt will appear here</b><span>Describe a goal and choose a prompt type to begin.</span></div>}
+        {busy ? <div className="prompt-processing">
+          <div className="processing-orb"><div className="orb-ring"/><WandSparkles size={27}/></div>
+          <div className="processing-copy"><span>Local model is working</span><h2>{processingStages[stage]}</h2><p>Analyzing request · {elapsed}s elapsed</p></div>
+          <div className="processing-track"><i/></div>
+          <div className="processing-steps">{processingStages.map((item, index) => <div className={index <= stage ? "active" : ""} key={item}><i>{index < stage ? <Check size={12}/> : index + 1}</i><span>{item}</span></div>)}</div>
+        </div> : output ? <pre>{output}</pre> : <div className="prompt-empty"><WandSparkles size={30}/><b>Your optimized prompt will appear here</b><span>Describe a goal and choose a prompt type to begin.</span></div>}
       </article>
     </div>
   </section>;

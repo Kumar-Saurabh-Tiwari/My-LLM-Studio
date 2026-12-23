@@ -7,6 +7,7 @@ import Workspaces from "./pages/Workspaces";
 import Help from "./pages/Help";
 import Settings from "./pages/Settings";
 import PromptGenerator from "./pages/PromptGenerator";
+import GlobalHeader from "./components/GlobalHeader";
 
 const links = [
   ["/", "Dashboard", LayoutDashboard],
@@ -33,6 +34,7 @@ export default function App() {
         ))}</nav>
       </aside>
       <main>
+        <GlobalHeader />
         <Routes>
           <Route path="/" element={<Dashboard />} />
           <Route path="/models" element={<Models />} />
