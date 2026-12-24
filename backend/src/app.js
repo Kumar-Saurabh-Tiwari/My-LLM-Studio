@@ -354,7 +354,8 @@ app.delete("/api/conversations/:id", async (req, res, next) => {
 
 app.post("/api/chat", async (req, res, next) => {
   try {
-    const response = await ollamaChat(req.body);
+    const payload = { ...req.body, think: req.body.think ?? false };
+    const response = await ollamaChat(payload);
     if (req.body.stream !== false) {
       res.setHeader("Content-Type", "application/x-ndjson");
       res.setHeader("Cache-Control", "no-cache");
@@ -409,23 +410,56 @@ app.post("/api/ocr", upload.array("files", 10), async (req, res, next) => {
 app.post("/api/analyze-files", upload.array("files", 10), async (req, res, next) => {
   try {
     const instruction = String(req.body.instruction || "Analyze this content and provide key points and recommendations.");
-    const model = String(req.body.model || runtimeDefaultModel);
+    let model = String(req.body.model || runtimeDefaultModel);
     const text = String(req.body.text || "");
     const extracted = await Promise.all((req.files || []).map(async (file) => ({
       name: file.originalname,
       text: await extractFileText(file)
     })));
+    const imageFiles = (req.files || []).filter((file) => file.mimetype.startsWith("image/"));
     const extractedBlocks = extracted.map((item) => `## ${item.name}\n${item.text || "[No readable text was extracted]"}`);
     const combinedText = [text, ...extractedBlocks].filter(Boolean).join("\n\n").slice(0, 6000);
+    if (imageFiles.length) {
+      try {
+        const selectedInfo = await show(model);
+        const selectedText = JSON.stringify(selectedInfo || {}).toLowerCase();
+        const selectedSupportsVision = Array.isArray(selectedInfo?.capabilities)
+          ? selectedInfo.capabilities.includes("vision")
+          : /vision|clip|multimodal/.test(selectedText);
+        if (!selectedSupportsVision) {
+          const installed = await models();
+          const visionCandidate = installed.find((item) => /llava|llama.*vision|qwen.*vl|gemma3|moondream|bakllava|minicpm-v|cogvlm|internvl/i.test(item.name));
+          if (visionCandidate) model = visionCandidate.name;
+        }
+      } catch {
+        // The requested model may still support images; let Ollama validate the payload.
+      }
+    }
     const cacheKey = crypto.createHash("sha256").update(`${model}\0${instruction}\0${text}\0${combinedText}`).digest("hex");
     if (analyzeFilesCache.has(cacheKey)) return res.json({ cached: true, ...analyzeFilesCache.get(cacheKey), extracted: extractedBlocks });
-    const response = await generate({
+    const payload = {
       model,
       stream: false,
       think: false,
       options: { temperature: 0.15, num_predict: 900, top_p: 0.9, num_ctx: 4096 },
-      messages: [{ role: "user", content: `User instruction:\n${instruction}\n\nIf the uploads are images or screenshots, first identify the document/item shown (for example: "Passport", "Bank statement", "Stock chart", "Screenshot of <app>", or "Unknown image"). Start the response with that identification on the first line as "Type: ...". Then provide instruction-relevant details. Prefer concise, evidence-based findings over generic filler. Separate observed facts from interpretations and state uncertainty. Do not invent details that OCR or the user did not provide.\n\nUploaded file and OCR context:\n${combinedText}` }]
-    });
+      messages: [{
+        role: "user",
+        content: `User instruction:\n${instruction}\n\nInspect the uploaded image(s) directly. If the uploads are images or screenshots, first identify the document/item shown (for example: "Passport", "Bank statement", "Stock chart", "Screenshot of <app>", or "Unknown image"). Start the response with that identification on the first line as "Type: ...". Then provide instruction-relevant details from what you can see. Prefer concise, evidence-based findings over generic filler. Separate observed facts from interpretations and state uncertainty. Do not invent details that are not visible or provided by OCR.\n\nUploaded file and OCR context:\n${combinedText}`,
+        ...(imageFiles.length ? { images: imageFiles.map((file) => file.buffer.toString("base64")) } : {})
+      }]
+    };
+    let response;
+    try {
+      response = await generate(payload);
+    } catch (visionError) {
+      if (!imageFiles.length) throw visionError;
+      // Text-only/fallback models can still analyze OCR. Retry without image payloads.
+      const fallbackPayload = {
+        ...payload,
+        messages: [{ ...payload.messages[0], images: undefined, content: `${payload.messages[0].content}\n\nThe selected local model could not process image attachments directly. Analyze only the available OCR text and clearly state that the image itself could not be visually inspected.` }]
+      };
+      response = await generate(fallbackPayload);
+    }
     const raw = await response.json();
     const content = raw?.message?.content || raw?.response || raw?.content || "";
     const result = { ...raw, content, message: { ...(raw?.message || {}), content }, extracted: extractedBlocks };

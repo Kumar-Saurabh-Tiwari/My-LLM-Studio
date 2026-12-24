@@ -108,7 +108,7 @@ export default function Workspaces({ kind }: { kind: string }) {
           <textarea className="analyzer-instruction" value={instruction} onChange={(event) => setInstruction(event.target.value)} />
           <div className="instruction-presets">{instructionPresets.map(([label, preset]) => <button type="button" key={label} onClick={() => setInstruction(preset)}>{label}</button>)}</div>
           <label>Additional context<textarea className="analyzer-context" value={text} onChange={(event) => setText(event.target.value)} placeholder="Ask a question or add context (for example: compare these charts or explain the numbers)." /></label>
-          <p className="analyzer-note">Images and PDFs are processed locally with OCR. The app does not fetch live stock prices or provide financial advice.</p>
+          <p className="analyzer-note">Images are inspected directly by a local vision model with OCR assistance; PDFs and text files are processed locally. The app does not fetch live stock prices or provide financial advice.</p>
           <button className="analyzer-run" disabled={busy || (!files.length && !text.trim())}>{busy ? "Analyzing..." : "Run with local model"}</button>
         </div>
       </form>

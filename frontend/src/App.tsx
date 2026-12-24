@@ -43,13 +43,13 @@ export default function App() {
           <Route path="/models" element={<Models />} />
           <Route path="/chat" element={<Chat />} />
           <Route path="/help" element={<Help />} />
-          <Route path="/ocr" element={<Workspaces kind="OCR Scanner" />} />
-          <Route path="/analyze" element={<Workspaces kind="AI Analyzer" />} />
-          <Route path="/code" element={<Workspaces kind="Code Assistant" />} />
-          <Route path="/documents" element={<Workspaces kind="Document Intelligence" />} />
-          <Route path="/tools" element={<Workspaces kind="AI Tools" />} />
+          <Route path="/ocr" element={<Workspaces key="OCR Scanner" kind="OCR Scanner" />} />
+          <Route path="/analyze" element={<Workspaces key="AI Analyzer" kind="AI Analyzer" />} />
+          <Route path="/code" element={<Workspaces key="Code Assistant" kind="Code Assistant" />} />
+          <Route path="/documents" element={<Workspaces key="Document Intelligence" kind="Document Intelligence" />} />
+          <Route path="/tools" element={<Workspaces key="AI Tools" kind="AI Tools" />} />
           <Route path="/prompt-generator" element={<PromptGenerator />} />
-          <Route path="/agents" element={<Workspaces kind="AI Agents" />} />
+          <Route path="/agents" element={<Workspaces key="AI Agents" kind="AI Agents" />} />
           <Route path="/settings" element={<Settings />} />
         </Routes>
       </main>

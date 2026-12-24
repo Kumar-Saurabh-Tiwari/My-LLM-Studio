@@ -44,6 +44,16 @@ The app is not a hosted SaaS or a replacement for Ollama; it is a management and
 - Document Intelligence vault for uploads, search, preview, OCR text, and local AI actions;
 - local extraction/caching with Tesseract and `pdf-parse`.
 
+#### AI Analyzer workflow
+
+1. Upload an image or document, choose an instruction or preset, optionally add context, and start the local analysis.
+
+![Starting an AI Analyzer run](./assets/analyzer-1.png)
+
+2. Review the generated analysis in the result section below the workspace.
+
+![AI Analyzer result](./assets/analyzer-2.png)
+
 ### Model and developer workspaces
 
 - Model Manager for installed models, pull/delete operations, running-model status and settings;
@@ -77,6 +87,8 @@ The app is not a hosted SaaS or a replacement for Ollama; it is a management and
 ```text
 LocalAI Studio/
 ├── assets/
+│   ├── analyzer-1.png
+│   ├── analyzer-2.png
 │   └── dashboard.png
 ├── backend/
 │   ├── src/

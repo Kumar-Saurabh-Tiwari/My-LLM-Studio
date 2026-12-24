@@ -50,14 +50,13 @@ export default function Chat() {
     event.preventDefault();
     if (!input.trim() || streaming) return;
     const history = [...messages, { role: "user" as const, content: input.trim() }];
-    let conversationId = activeId;
-    if (!conversationId) {
-      try {
-        const created = await api<Conversation>("/conversations", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ title: input.trim().slice(0, 48), model, messages: history }) });
-        conversationId = created._id;
-        setActiveId(created._id);
-        setConversations((current) => [created, ...current]);
-      } catch {}
+    if (!activeId) {
+      void api<Conversation>("/conversations", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ title: input.trim().slice(0, 48), model, messages: history }) })
+        .then((created) => {
+          setActiveId(created._id);
+          setConversations((current) => [created, ...current.filter((item) => item._id !== created._id)]);
+        })
+        .catch(() => {});
     }
     setMessages([...history, { role: "assistant", content: "" }]); setInput(""); setStreaming(true);
     const controller = new AbortController();
@@ -110,6 +109,9 @@ export default function Chat() {
     setMessages(conversation.messages || []);
   };
   const newConversation = () => {
+    abortRef.current?.abort();
+    abortRef.current = null;
+    setStreaming(false);
     setActiveId(null);
     setMessages([]);
     setInput("");
