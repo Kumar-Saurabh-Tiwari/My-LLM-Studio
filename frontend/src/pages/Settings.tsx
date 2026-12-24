@@ -64,14 +64,17 @@ export default function Settings() {
       <article className="card"><h2>Current hardware</h2>{hardware && <dl className="settings-list"><div><dt>System RAM</dt><dd>{hardware.totalRamGb} GB total · {hardware.availableRamGb} GB available</dd></div><div><dt>CPU</dt><dd>{hardware.cpuModel}</dd></div><div><dt>Live CPU</dt><dd>{hardware.cpuPercent == null ? "Unavailable" : `${hardware.cpuPercent.toFixed(1)}%`}</dd></div><div><dt>Logical cores</dt><dd>{hardware.logicalCpuCount}</dd></div></dl>} {hardware?.gpu && <p className="gpu-note">{hardware.gpu}</p>}</article>
     </div>
     <article className="card remote-ollama-guidance">
-      <h2>Use Ollama on another computer</h2>
-      <p className="muted">You can run Ollama on another computer on your local network and have this app use it. Both computers must be on the same trusted network.</p>
+      <h2>Use this PC on your local network</h2>
+      <p className="muted">For the best performance, run this app and Ollama on your NVIDIA GPU PC. Models then use that PC's GPU and hardware, while phones and other computers access the app over your local network.</p>
       <ol>
-        <li>On the computer running Ollama, configure it to listen on the network interface (for example, <code>OLLAMA_HOST=0.0.0.0:11434</code>) and allow inbound port <code>11434</code> through its private-network firewall.</li>
-        <li>Find that computer's local network IP address, such as <code>192.168.1.25</code>.</li>
-        <li>Set <code>OLLAMA_URL=http://192.168.1.25:11434</code> in this app's <code>backend/.env</code>, replacing the example IP with the Ollama computer's address, then restart the backend.</li>
+        <li>On the NVIDIA PC, start the app from the project folder with <code>npm run dev</code>. This starts the frontend and backend and configures Ollama for LAN use.</li>
+        <li>Find the PC's local IP address with <code>ipconfig</code>, then open <code>http://&lt;PC-IP&gt;:5173</code> on devices connected to the same Wi-Fi/network. Allow the app through Windows Firewall on a private network if prompted.</li>
       </ol>
-      <p className="estimate-note">Ollama does not provide authentication by default. Keep access limited to a trusted local network; do not expose port 11434 directly to the internet.</p>
+      <p className="estimate-note">Keep Ollama on this PC at <code>http://localhost:11434</code>; the app's backend talks to it locally, so other devices do not need direct access to Ollama. If Vite reports <code>ECONNREFUSED 127.0.0.1:3001</code>, the backend is not running—start the app with <code>npm run dev</code> from the project folder, not the frontend alone. Keep access limited to your trusted local network and do not expose ports directly to the internet.</p>
+      <details>
+        <summary>Use Ollama on a different computer instead</summary>
+        <p>Set <code>OLLAMA_URL=http://&lt;OLLAMA-PC-IP&gt;:11434</code> in <code>backend/.env</code> and restart the backend. Ollama must listen on the local network and its private-network firewall must allow port <code>11434</code>.</p>
+      </details>
     </article>
     {profile && <article className="card model-guidance">
       <div className="guidance-heading"><div><p>Selected model profile</p><h2>{profile.name}</h2></div><span className={profile.ramFit ? "fit good" : "fit caution"}>{profile.ramFit ? "Fits estimated RAM" : "May exceed comfortable RAM"}</span></div>
