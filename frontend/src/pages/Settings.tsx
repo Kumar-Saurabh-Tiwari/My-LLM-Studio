@@ -17,7 +17,7 @@ type SettingsData = {
   defaultModel: string;
   availableModels: string[];
   modelProfiles?: ModelProfile[];
-  hardware?: { totalRamGb: number; availableRamGb: number; cpuModel: string; logicalCpuCount: number; gpu: string; cpuPercent: number | null };
+  hardware?: { totalRamGb: number; availableRamGb: number; cpuModel: string; logicalCpuCount: number; gpu: string | null; cpuPercent: number | null };
 };
 
 export default function Settings() {
@@ -61,8 +61,18 @@ export default function Settings() {
         <button onClick={save} disabled={!selected || selected === settings?.defaultModel}><Check size={16}/>Save model</button>
         {status && <p className="status">{status}</p>}
       </article>
-      <article className="card"><h2>Current hardware</h2>{hardware && <dl className="settings-list"><div><dt>System RAM</dt><dd>{hardware.totalRamGb} GB total · {hardware.availableRamGb} GB available</dd></div><div><dt>CPU</dt><dd>{hardware.cpuModel}</dd></div><div><dt>Live CPU</dt><dd>{hardware.cpuPercent == null ? "Unavailable" : `${hardware.cpuPercent.toFixed(1)}%`}</dd></div><div><dt>Logical cores</dt><dd>{hardware.logicalCpuCount}</dd></div></dl>}<p className="gpu-note">{hardware?.gpu}</p></article>
+      <article className="card"><h2>Current hardware</h2>{hardware && <dl className="settings-list"><div><dt>System RAM</dt><dd>{hardware.totalRamGb} GB total · {hardware.availableRamGb} GB available</dd></div><div><dt>CPU</dt><dd>{hardware.cpuModel}</dd></div><div><dt>Live CPU</dt><dd>{hardware.cpuPercent == null ? "Unavailable" : `${hardware.cpuPercent.toFixed(1)}%`}</dd></div><div><dt>Logical cores</dt><dd>{hardware.logicalCpuCount}</dd></div></dl>} {hardware?.gpu && <p className="gpu-note">{hardware.gpu}</p>}</article>
     </div>
+    <article className="card remote-ollama-guidance">
+      <h2>Use Ollama on another computer</h2>
+      <p className="muted">You can run Ollama on another computer on your local network and have this app use it. Both computers must be on the same trusted network.</p>
+      <ol>
+        <li>On the computer running Ollama, configure it to listen on the network interface (for example, <code>OLLAMA_HOST=0.0.0.0:11434</code>) and allow inbound port <code>11434</code> through its private-network firewall.</li>
+        <li>Find that computer's local network IP address, such as <code>192.168.1.25</code>.</li>
+        <li>Set <code>OLLAMA_URL=http://192.168.1.25:11434</code> in this app's <code>backend/.env</code>, replacing the example IP with the Ollama computer's address, then restart the backend.</li>
+      </ol>
+      <p className="estimate-note">Ollama does not provide authentication by default. Keep access limited to a trusted local network; do not expose port 11434 directly to the internet.</p>
+    </article>
     {profile && <article className="card model-guidance">
       <div className="guidance-heading"><div><p>Selected model profile</p><h2>{profile.name}</h2></div><span className={profile.ramFit ? "fit good" : "fit caution"}>{profile.ramFit ? "Fits estimated RAM" : "May exceed comfortable RAM"}</span></div>
       <div className="guidance-grid">

@@ -21,7 +21,7 @@ export default function GlobalHeader() {
       <div className="header-status">
         <div className="header-stat"><Cpu size={15}/><span>CPU</span><b>{telemetry.resources?.cpuPercent == null ? "—" : `${telemetry.resources.cpuPercent.toFixed(0)}%`}</b></div>
         <div className="header-stat"><MemoryStick size={15}/><span>RAM</span><b>{telemetry.resources?.ramPercent == null ? "—" : `${telemetry.resources.ramPercent.toFixed(0)}%`}</b></div>
-        {reportedVramMb || usedVramMb ? <div className="header-stat"><Microchip size={15}/><span>VRAM</span><b>{reportedVramMb && usedVramMb != null ? `${(usedVramMb / 1024).toFixed(1)} / ${(reportedVramMb / 1024).toFixed(1)} GB` : reportedVramMb ? `${(reportedVramMb / 1024).toFixed(0)} GB` : `${(usedVramMb as number / 1024).toFixed(1)} GB in use`}</b></div> : null}
+        {telemetry.resources?.gpu ? <div className="header-stat"><Microchip size={15}/><span>GPU</span><b>{reportedVramMb && usedVramMb != null ? `${(usedVramMb / 1024).toFixed(1)} / ${(reportedVramMb / 1024).toFixed(1)} GB` : reportedVramMb ? `${(reportedVramMb / 1024).toFixed(0)} GB${telemetry.resources.gpu.vramType === "shared" ? " shared" : ""}` : telemetry.resources.gpu.name || "Available"}</b></div> : null}
         <div className={`ollama-pill ${telemetry.ollamaConnected ? "connected" : ""}`}><i /> Ollama {telemetry.ollamaConnected ? "online" : "checking"}</div>
       </div>
       <div className="header-actions">

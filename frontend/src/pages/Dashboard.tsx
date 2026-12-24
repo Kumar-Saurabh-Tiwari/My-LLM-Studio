@@ -20,7 +20,7 @@ type DashboardData = {
     cpuTemperatureC: number | null;
     fanRpm: number | null;
     powerWatts: number | null;
-    gpu: { name: string; vramMb: number | null; vramUsedMb: number | null; temperatureC: number | null } | null;
+    gpu: { name: string; vramMb: number | null; vramType?: "dedicated" | "shared"; vramUsedMb: number | null; temperatureC: number | null } | null;
     disk: { totalGb: number; usedGb: number; percent: number } | null;
     network: { rxSecKb: number; txSecKb: number } | null;
     batteryPercent?: number | null;
@@ -66,6 +66,10 @@ export default function Dashboard() {
   const smoothTx = useSmoothNumber(data?.resources.network?.txSecKb ?? null);
   const smoothBandwidth = useSmoothNumber(data?.metrics.aiBandwidthKbs ?? null);
   const smoothGpuUsed = useSmoothNumber(data?.resources.gpu?.vramUsedMb ?? null);
+  const gpuLoad = data?.resources.gpu?.vramMb && smoothGpuUsed != null
+    ? Math.min((smoothGpuUsed / data.resources.gpu.vramMb) * 100, 100)
+    : null;
+  const smoothGpuLoad = useSmoothNumber(gpuLoad);
 
   useEffect(() => {
     const load = () => api<DashboardData>("/dashboard").then((next) => {
@@ -155,6 +159,8 @@ export default function Dashboard() {
             <span><Thermometer size={15}/> Temperature <b>{smoothCpuTemperature == null ? "—" : `${smoothCpuTemperature.toFixed(0)}°C`}</b></span>
             <span><Zap size={15}/> Power <b>{smoothPower == null ? "—" : `${smoothPower.toFixed(0)}W`}</b></span>
             <span><Activity size={15}/> Fan <b>{data.resources.fanRpm == null ? "—" : `${Math.round(data.resources.fanRpm)} RPM`}</b></span>
+            {data.resources.gpu && <span><MonitorCog size={15}/> GPU load <b>{smoothGpuLoad == null ? "—" : `${smoothGpuLoad.toFixed(0)}%`}</b></span>}
+            {data.resources.gpu && data.resources.gpu.temperatureC != null && <span><Thermometer size={15}/> GPU temperature <b>{data.resources.gpu.temperatureC.toFixed(0)}°C</b></span>}
             {data.resources.batteryPercent != null && <span><Gauge size={15}/> Battery <b>{Math.round(data.resources.batteryPercent)}%</b></span>}
           </div>
         </article>
@@ -165,7 +171,7 @@ export default function Dashboard() {
           { cls:"ram", icon:<MemoryStick size={16}/>, title:"RAM usage", value:smoothRam == null ? "—" : `${smoothRam.toFixed(1)}%`, kind:"ram" },
           { cls:"response", icon:<Activity size={16}/>, title:"AI response", value:smoothResponse === null ? "—" : `${Math.round(smoothResponse)} ms`, kind:"response" },
         ].map((tile, index) => <article className="card resource monitor-tile animated-card" style={{ "--glow-delay": `${-index * 1.9}s`, "--glow-duration": `${6.2 + index}s` } as CSSProperties} key={tile.title}><div className="card-edge-light" aria-hidden="true"/><div className="resource-title"><span className={`metric-icon ${tile.cls}`}>{tile.icon}</span><span>{tile.title}</span><b>{tile.value}</b></div>{tile.kind === "response" ? <><div className="compact-success"><i/><span>{data.metrics.successfulRequests} successful · {data.metrics.failedRequests} failed</span></div><small>{smoothBandwidth == null ? "0.0" : smoothBandwidth.toFixed(1)} KB/s bandwidth</small></> : <><div className="meter"><i style={{ width: `${Math.min((tile.kind === "cpu" ? smoothCpu : smoothRam) || 0, 100)}%` }}/></div><small>{tile.kind === "cpu" ? "Processor utilization" : `${smoothRamUsed?.toFixed(1) || "—"} / ${smoothRamTotal?.toFixed(1) || "—"} GB`}</small></>}</article>)}
-        <article className="card resource monitor-tile gpu-tile animated-card" style={{ "--glow-delay":"-5.1s","--glow-duration":"7.1s" } as CSSProperties}><div className="card-edge-light" aria-hidden="true"/><div className="resource-title"><span className="metric-icon gpu"><MonitorCog size={16}/></span><span>Graphics</span></div><b className="resource-primary" title={data.resources.gpu?.name || "No GPU detected"}>{data.resources.gpu?.name || "No GPU detected"}</b><small>{data.resources.gpu?.vramMb ? `${(data.resources.gpu.vramMb / 1024).toFixed(1)} GB VRAM · ${((smoothGpuUsed ?? 0) / 1024).toFixed(1)} GB used` : "Dedicated VRAM unavailable"}</small></article>
+        {data.resources.gpu && <article className="card resource monitor-tile gpu-tile animated-card" style={{ "--glow-delay":"-5.1s","--glow-duration":"7.1s" } as CSSProperties}><div className="card-edge-light" aria-hidden="true"/><div className="resource-title"><span className="metric-icon gpu"><MonitorCog size={16}/></span><span>Graphics</span></div><b className="resource-primary" title={data.resources.gpu.name}>{data.resources.gpu.name}</b><small>{data.resources.gpu.vramMb ? `${(data.resources.gpu.vramMb / 1024).toFixed(1)} GB ${data.resources.gpu.vramType === "shared" ? "shared " : ""}VRAM${smoothGpuUsed != null ? ` · ${(smoothGpuUsed / 1024).toFixed(1)} GB used` : ""}` : "VRAM unavailable"}</small></article>}
         <article className="card resource monitor-tile animated-card" style={{ "--glow-delay":"-3.2s","--glow-duration":"5.9s" } as CSSProperties}><div className="card-edge-light" aria-hidden="true"/><div className="resource-title"><span className="metric-icon disk"><HardDrive size={16}/></span><span>Primary disk</span><b>{smoothDisk == null ? "—" : `${smoothDisk.toFixed(0)}%`}</b></div><div className="meter"><i style={{ width: `${smoothDisk || 0}%` }}/></div><small>{smoothDiskUsed != null && smoothDiskTotal != null ? `${smoothDiskUsed.toFixed(1)} / ${smoothDiskTotal.toFixed(1)} GB` : "Telemetry unavailable"}</small></article>
         <article className="card resource monitor-tile animated-card" style={{ "--glow-delay":"-6.4s","--glow-duration":"8.3s" } as CSSProperties}><div className="card-edge-light" aria-hidden="true"/><div className="resource-title"><span className="metric-icon network"><Network size={16}/></span><span>Network</span></div><div className="network-values compact-network"><b>{smoothRx == null ? "0" : smoothRx.toFixed(1)} <small>KB/s down</small></b><b>{smoothTx == null ? "0" : smoothTx.toFixed(1)} <small>KB/s up</small></b></div></article>
       </div>
@@ -173,7 +179,7 @@ export default function Dashboard() {
         <article className="card chart-card"><div className="card-title"><h2>AI request activity</h2><span>Current session</span></div><div className="chart">
           {data.hourlyUsage.length ? <ResponsiveContainer width="100%" height="100%"><AreaChart data={data.hourlyUsage}><defs><linearGradient id="usage" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stopColor="#9b87ff" stopOpacity={0.55}/><stop offset="100%" stopColor="#9b87ff" stopOpacity={0}/></linearGradient></defs><XAxis dataKey="hour" tick={{ fill:"#858da1",fontSize:11 }} axisLine={false} tickLine={false}/><YAxis allowDecimals={false} tick={{ fill:"#858da1",fontSize:11 }} axisLine={false} tickLine={false}/><Tooltip contentStyle={{ background:"#171a24",border:"1px solid #343849",borderRadius:8 }}/><Area type="monotone" dataKey="requests" stroke="#9b87ff" fill="url(#usage)" strokeWidth={2}/></AreaChart></ResponsiveContainer> : <div className="chart-empty">Request activity will appear here.</div>}
         </div></article>
-        <article className="card"><h2>Runtime inventory</h2><div className="runtime-row"><span>Installed models</span><b>{data.installedModels.length}</b></div><div className="runtime-row"><span>Running models</span><b>{data.runningModels.length}</b></div><div className="runtime-row"><span>GPU telemetry</span><b>{data.resources.gpu?.name || "Unavailable"}</b></div></article>
+        <article className="card"><h2>Runtime inventory</h2><div className="runtime-row"><span>Installed models</span><b>{data.installedModels.length}</b></div><div className="runtime-row"><span>Running models</span><b>{data.runningModels.length}</b></div>{data.resources.gpu && <div className="runtime-row"><span>GPU telemetry</span><b>{data.resources.gpu.name}</b></div>}</article>
       </div>
       <div className="grid-two">
         <article className="card"><h2>Installed models</h2>{data.installedModels.map((model) => <div className="row" key={model.name}><b>{model.name}</b><span>{model.details?.parameter_size || "Size unavailable"} · {model.details?.quantization_level || "—"}</span></div>)}</article>

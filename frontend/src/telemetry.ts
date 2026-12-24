@@ -5,7 +5,7 @@ type DashboardTelemetry = {
   resources?: {
     cpuPercent: number | null;
     ramPercent: number | null;
-    gpu?: { vramMb: number | null; vramUsedMb: number | null } | null;
+    gpu?: { name?: string; vramMb: number | null; vramUsedMb: number | null; vramType?: "dedicated" | "shared" } | null;
   };
   runningModels?: Array<{ size_vram?: number }>;
   ollamaConnected?: boolean;

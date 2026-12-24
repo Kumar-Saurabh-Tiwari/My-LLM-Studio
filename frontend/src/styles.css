@@ -45,6 +45,11 @@ h1,h2,h3,p { margin-top:0; } h1 { margin-bottom:0; font-size:28px; } h2 { font-s
 .chart-card { min-height:290px; } .card-title { display:flex; justify-content:space-between; } .card-title span { color:#858299; font-size:12px; } .chart { height:220px; } .chart-empty { height:100%; display:grid; place-content:center; color:#858299; }
 .runtime-row { display:flex; justify-content:space-between; border-top:1px solid #302d40; padding:13px 0; } .runtime-row span { color:#aaa7b8; }
 .settings-grid { display:grid; grid-template-columns:2fr 1fr; gap:14px; } .settings-model { display:grid; grid-template-columns:auto 1fr; gap:12px 14px; } .settings-model label,.settings-model button,.settings-model .status { grid-column:1/-1; } .settings-model label { display:grid; gap:7px; color:#aaa7b8; } .setting-icon { width:42px;height:42px;border-radius:12px;display:grid;place-content:center;background:linear-gradient(135deg,#ff916e,#9d78ff); } .settings-list { margin:0; } .settings-list div { display:flex; justify-content:space-between; border-top:1px solid #302d40; padding:12px 0; } .settings-list dt { color:#aaa7b8; } .settings-list dd { margin:0; }
+.remote-ollama-guidance { margin-top:14px; }
+.remote-ollama-guidance p { line-height:1.55; }
+.remote-ollama-guidance ol { padding-left:22px; color:#aaa7b8; line-height:1.7; }
+.remote-ollama-guidance li { padding-left:4px; margin:7px 0; }
+.remote-ollama-guidance code { color:#75dec2; overflow-wrap:anywhere; }
 .gpu-note,.estimate-note { color:#858299; font-size:12px; line-height:1.5; }
 .resource-title { display:grid!important; grid-template-columns:auto 1fr auto; gap:8px; align-items:center; } .resource-title svg { color:#b49cff; } .resource-title span { color:#aaa7b8; } .resource-primary { display:block; margin-top:10px; font-size:15px; line-height:1.25; } .resource-status { color:#858299; margin-top:16px; font-size:12px; } .network-values { display:flex; justify-content:space-between; gap:12px; margin:14px 0 8px; } .network-values b { font-size:14px; } .network-values small { color:#858299; font-weight:500; }
 .model-guidance { margin-top:14px; } .guidance-heading { display:flex; justify-content:space-between; align-items:center; } .guidance-heading p { color:#858299; text-transform:uppercase; letter-spacing:.1em; font-size:10px; margin-bottom:4px; } .fit { padding:6px 9px; border-radius:99px; font-size:12px; } .fit.good { color:#77dec1; background:#14251f; } .fit.caution { color:#ffc16f; background:#2a2418; }
@@ -1147,5 +1152,60 @@ section:has(.vault-layout) { max-width:none!important;width:100%; }
   }
   .chat-page .composer {
     position:relative;
+  }
+}
+
+@media(max-width:760px){
+  .app-shell main {
+    padding-bottom:calc(64px + env(safe-area-inset-bottom));
+  }
+  .global-header {
+    gap:6px;
+  }
+  .header-status,
+  .header-status .header-stat {
+    display:flex!important;
+  }
+  .header-status .header-stat:nth-of-type(n+1) {
+    display:flex!important;
+  }
+  .header-status .header-stat {
+    min-width:0;
+    gap:3px;
+  }
+  .header-status .header-stat span {
+    display:inline;
+  }
+  .header-status .header-stat b {
+    max-width:82px;
+    overflow:hidden;
+    text-overflow:ellipsis;
+    white-space:nowrap;
+  }
+  .header-status .ollama-pill {
+    display:none!important;
+  }
+  .header-actions {
+    flex:0 0 auto;
+  }
+  .app-shell>aside nav a {
+    flex:0 0 68px;
+    height:60px;
+    flex-direction:column;
+    gap:2px;
+  }
+  .app-shell>aside nav a>span:not(.nav-icon),
+  .app-shell>aside nav span:not(.nav-icon) {
+    display:block!important;
+    max-width:64px;
+    overflow:hidden;
+    text-overflow:ellipsis;
+    white-space:nowrap;
+    font-size:8px;
+    line-height:1.05;
+    text-align:center;
+  }
+  .app-shell>aside nav .nav-icon {
+    display:flex!important;
   }
 }

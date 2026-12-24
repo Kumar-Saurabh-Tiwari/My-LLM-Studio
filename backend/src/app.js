@@ -85,12 +85,19 @@ async function liveSystem() {
     si.time().catch(() => null),
     si.processes().catch(() => null)
   ]);
-  const controller = graphics?.controllers?.[0];
+  const controller = graphics?.controllers?.find((item) =>
+    /nvidia/i.test(`${item?.vendor || ""} ${item?.model || ""}`)
+  ) || null;
   const disk = fsSize?.find((item) => item.mount?.match(/^[A-Z]:/i)) || fsSize?.[0];
   const network = networkStats?.[0];
   const cpuPercent = currentLoad?.currentLoad ?? null;
   const totalMemory = memory?.total;
   const usedMemory = memory?.active ?? (totalMemory ? totalMemory - (memory.available || 0) : null);
+  const reportedVramMb = Number(controller?.vram) > 0 ? Number(controller.vram) : null;
+  const dedicatedVramMb = reportedVramMb && !controller?.vramDynamic ? reportedVramMb : null;
+  const sharedVramMb = !dedicatedVramMb
+    ? (reportedVramMb || (totalMemory ? Math.round(totalMemory / 1024 / 1024) : null))
+    : null;
   return {
     cpuPercent,
     ramPercent: totalMemory ? usedMemory / totalMemory * 100 : null,
@@ -103,7 +110,8 @@ async function liveSystem() {
     batteryPercent: battery?.percent ?? null,
     gpu: controller ? {
       name: controller.model || "Unknown GPU",
-      vramMb: controller.vram || null,
+      vramMb: dedicatedVramMb || sharedVramMb,
+      vramType: dedicatedVramMb ? "dedicated" : "shared",
       vramUsedMb: controller.vramUsed || null,
       temperatureC: controller.temperatureGpu ?? null
     } : null,
@@ -272,7 +280,7 @@ app.get("/api/settings", async (_req, res, next) => {
         availableRamGb: Number((system.ramAvailableGb || os.freemem() / 1024 / 1024 / 1024).toFixed(1)),
         cpuModel: cpus[0]?.model || "Unknown CPU",
         logicalCpuCount: cpus.length,
-        gpu: system.gpu ? `${system.gpu.name}${system.gpu.vramMb ? ` · ${system.gpu.vramMb} MB VRAM` : ""}` : "No GPU reported by system telemetry",
+        gpu: system.gpu ? `${system.gpu.name}${system.gpu.vramMb ? ` · ${system.gpu.vramMb} MB ${system.gpu.vramType === "dedicated" ? "dedicated" : "shared"} VRAM` : ""}` : null,
         cpuPercent: system.cpuPercent,
         cpuTemperatureC: system.cpuTemperatureC,
         fanRpm: system.fanRpm,
