@@ -22,6 +22,12 @@ type DashboardData = {
     gpu: { name: string; vramMb: number | null; vramUsedMb: number | null; temperatureC: number | null } | null;
     disk: { totalGb: number; usedGb: number; percent: number } | null;
     network: { rxSecKb: number; txSecKb: number } | null;
+    batteryPercent?: number | null;
+    host?: { manufacturer: string | null; model: string | null; hostname: string | null } | null;
+    cpuInfo?: { manufacturer: string | null; brand: string | null; cores: number | null; physicalCores: number | null; speedGHz: number | null } | null;
+    operatingSystem?: { platform: string | null; distro: string | null; release: string | null; arch: string | null; kernel: string | null } | null;
+    uptimeSeconds?: number | null;
+    processSummary?: { all: number | null; running: number | null; sleeping: number | null; blocked: number | null } | null;
   };
   metrics: { totalRequests: number; successfulRequests: number; failedRequests: number; averageResponseMs: number | null; aiBandwidthKbs: number };
   hourlyUsage: Array<{ hour: string; requests: number }>;
@@ -79,11 +85,22 @@ export default function Dashboard() {
     <section className="dashboard-page">
       <div className="page-heading"><div><p>Overview</p><h1>System Dashboard</h1></div><span className="live"><i /> Live · 5s refresh</span></div>
       <div className="stat-grid">{cards.map(([label, value, Icon]) => <article className="card stat" key={label}><div className="stat-icon"><Icon size={20}/></div><div><span>{label}</span><b>{value}</b></div></article>)}</div>
+      <div className="system-pulse-strip">
+        <div><span>HOST</span><b>{data.resources.host?.hostname || data.resources.host?.model || "Local system"}</b></div>
+        <div><span>PLATFORM</span><b>{data.resources.operatingSystem?.distro || data.resources.operatingSystem?.platform || "—"} {data.resources.operatingSystem?.arch || ""}</b></div>
+        <div><span>CPU</span><b>{data.resources.cpuInfo?.brand || "—"} · {data.resources.cpuInfo?.cores || "—"} cores</b></div>
+        <div><span>UPTIME</span><b>{formatUptime(data.resources.uptimeSeconds)}</b></div>
+        <div><span>PROCESSES</span><b>{data.resources.processSummary?.all ?? "—"} total · {data.resources.processSummary?.running ?? "—"} active</b></div>
+      </div>
       <div className="dashboard-hero-grid">
         <article className="card live-chart-card">
           <div className="card-title"><div><p>Live telemetry</p><h2>System performance</h2></div><div className="chart-current"><span>CPU <b>{smoothCpu == null ? "—" : `${smoothCpu.toFixed(1)}%`}</b></span><span>RAM <b>{smoothRam == null ? "—" : `${smoothRam.toFixed(1)}%`}</b></span></div></div>
           <div className="live-chart">
             <div className="live-chart-sweep" aria-hidden="true" />
+            <div className="live-chart-aurora" aria-hidden="true" />
+            <div className="live-chart-particles" aria-hidden="true">
+              <i/><i/><i/><i/><i/><i/>
+            </div>
             <ResponsiveContainer width="100%" height="100%">
               <AreaChart data={liveHistory} margin={{ top: 8, right: 4, bottom: 0, left: -28 }}>
                 <defs><linearGradient id="cpuLive" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stopColor="#9b87ff" stopOpacity={0.38}/><stop offset="100%" stopColor="#9b87ff" stopOpacity={0}/></linearGradient><linearGradient id="ramLive" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stopColor="#64d8d0" stopOpacity={0.22}/><stop offset="100%" stopColor="#64d8d0" stopOpacity={0}/></linearGradient></defs>
@@ -99,7 +116,11 @@ export default function Dashboard() {
         </article>
         <article className="card health-card">
           <div className="card-title"><div><p>System health</p><h2>Hardware</h2></div><Gauge size={18}/></div>
-          <div className="health-ring" style={{ "--health": `${smoothCpu ?? 0}%` } as CSSProperties}><div><strong>{smoothCpu == null ? "—" : `${Math.round(smoothCpu)}%`}</strong><span>CPU load</span></div></div>
+          <div className="health-ring" style={{ "--health": `${smoothCpu ?? 0}%` } as CSSProperties}>
+            <div className="health-orbit health-orbit-one" aria-hidden="true"><i /></div>
+            <div className="health-orbit health-orbit-two" aria-hidden="true"><i /></div>
+            <div><strong>{smoothCpu == null ? "—" : `${Math.round(smoothCpu)}%`}</strong><span>CPU load</span></div>
+          </div>
           <div className="health-details">
             <span><Thermometer size={15}/> Temperature <b>{smoothCpuTemperature == null ? "—" : `${smoothCpuTemperature.toFixed(0)}°C`}</b></span>
             <span><Zap size={15}/> Power <b>{smoothPower == null ? "—" : `${smoothPower.toFixed(0)}W`}</b></span>
@@ -157,6 +178,14 @@ function useSmoothNumber(target: number | null, duration = 650) {
     return () => cancelAnimationFrame(frame);
   }, [target, duration]);
   return display;
+}
+
+function formatUptime(seconds?: number | null) {
+  if (!seconds) return "—";
+  const days = Math.floor(seconds / 86400);
+  const hours = Math.floor((seconds % 86400) / 3600);
+  const minutes = Math.floor((seconds % 3600) / 60);
+  return days ? `${days}d ${hours}h` : hours ? `${hours}h ${minutes}m` : `${minutes}m`;
 }
 
 function BotIcon(props: { size?: number }) { return <Cpu {...props}/>; }

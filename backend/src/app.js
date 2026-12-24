@@ -36,7 +36,7 @@ app.use((req, res, next) => {
 });
 
 async function liveSystem() {
-  const [currentLoad, memory, graphics, cpuTemp, fans, battery, fsSize, networkStats] = await Promise.all([
+  const [currentLoad, memory, graphics, cpuTemp, fans, battery, fsSize, networkStats, systemInfo, cpuInfo, osInfo, timeInfo, processes] = await Promise.all([
     si.currentLoad().catch(() => null),
     si.mem().catch(() => null),
     si.graphics().catch(() => null),
@@ -44,7 +44,12 @@ async function liveSystem() {
     si.fans().catch(() => null),
     si.battery().catch(() => null),
     si.fsSize().catch(() => []),
-    si.networkStats().catch(() => [])
+    si.networkStats().catch(() => []),
+    si.system().catch(() => null),
+    si.cpu().catch(() => null),
+    si.osInfo().catch(() => null),
+    si.time().catch(() => null),
+    si.processes().catch(() => null)
   ]);
   const controller = graphics?.controllers?.[0];
   const disk = fsSize?.find((item) => item.mount?.match(/^[A-Z]:/i)) || fsSize?.[0];
@@ -69,7 +74,33 @@ async function liveSystem() {
       temperatureC: controller.temperatureGpu ?? null
     } : null,
     disk: disk ? { totalGb: disk.size / 1024 / 1024 / 1024, usedGb: disk.used / 1024 / 1024 / 1024, percent: disk.use } : null,
-    network: network ? { rxSecKb: network.rx_sec / 1024, txSecKb: network.tx_sec / 1024 } : null
+    network: network ? { rxSecKb: network.rx_sec / 1024, txSecKb: network.tx_sec / 1024 } : null,
+    host: systemInfo ? {
+      manufacturer: systemInfo.manufacturer || null,
+      model: systemInfo.model || null,
+      hostname: osInfo?.hostname || null
+    } : { manufacturer: null, model: null, hostname: osInfo?.hostname || null },
+    cpuInfo: cpuInfo ? {
+      manufacturer: cpuInfo.manufacturer || null,
+      brand: cpuInfo.brand || null,
+      cores: cpuInfo.cores || null,
+      physicalCores: cpuInfo.physicalCores || null,
+      speedGHz: cpuInfo.speed || null
+    } : null,
+    operatingSystem: osInfo ? {
+      platform: osInfo.platform || null,
+      distro: osInfo.distro || null,
+      release: osInfo.release || null,
+      arch: osInfo.arch || null,
+      kernel: osInfo.kernel || null
+    } : null,
+    uptimeSeconds: timeInfo?.uptime ?? null,
+    processSummary: processes ? {
+      all: processes.all || null,
+      running: processes.running || null,
+      sleeping: processes.sleeping || null,
+      blocked: processes.blocked || null
+    } : null
   };
 }
 
