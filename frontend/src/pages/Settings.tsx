@@ -66,6 +66,7 @@ export default function Settings() {
     <article className="card remote-ollama-guidance">
       <h2>Use this PC on your local network</h2>
       <p className="muted">For the best performance, run this app and Ollama on your NVIDIA GPU PC. Models then use that PC's GPU and hardware, while phones and other computers access the app over your local network.</p>
+      <p className="estimate-note">Response generation speed mostly depends on the model and the host PC's CPU, GPU, and memory. Your network quality also matters: Wi-Fi signal, congestion, and LAN speed can affect response delay and how smoothly generated text streams to other devices.</p>
       <ol>
         <li>On the NVIDIA PC, start the app from the project folder with <code>npm run dev</code>. This starts the frontend and backend and configures Ollama for LAN use.</li>
         <li>Find the PC's local IP address with <code>ipconfig</code>, then open <code>http://&lt;PC-IP&gt;:5173</code> on devices connected to the same Wi-Fi/network. Allow the app through Windows Firewall on a private network if prompted.</li>
