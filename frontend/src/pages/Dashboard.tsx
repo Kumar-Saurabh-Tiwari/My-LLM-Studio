@@ -1,6 +1,7 @@
-import { useEffect, useState } from "react";
-import { Activity, Cpu, HardDrive, Layers3, MemoryStick, Network, Server } from "lucide-react";
-import { Area, AreaChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
+import { useEffect, useRef, useState } from "react";
+import type { CSSProperties } from "react";
+import { Activity, Cpu, Gauge, HardDrive, Layers3, MemoryStick, MonitorCog, Network, Server, Thermometer, Zap } from "lucide-react";
+import { Area, AreaChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import { api } from "../api";
 
 type DashboardData = {
@@ -29,8 +30,39 @@ type DashboardData = {
 export default function Dashboard() {
   const [data, setData] = useState<DashboardData | null>(null);
   const [error, setError] = useState("");
+  const [liveHistory, setLiveHistory] = useState<Array<{ time: string; cpu: number; ram: number }>>([]);
+  const cpuHistoryRef = useRef<number | null>(null);
+  const ramHistoryRef = useRef<number | null>(null);
+
+  const smoothCpu = useSmoothNumber(data?.resources.cpuPercent ?? null);
+  const smoothRam = useSmoothNumber(data?.resources.ramPercent ?? null);
+  const smoothRamUsed = useSmoothNumber(data?.resources.ramUsedGb ?? null);
+  const smoothRamAvailable = useSmoothNumber(data?.resources.ramAvailableGb ?? null);
+  const smoothRamTotal = useSmoothNumber(data?.resources.ramTotalGb ?? null);
+  const smoothResponse = useSmoothNumber(data?.metrics.averageResponseMs ?? null);
+  const smoothCpuTemperature = useSmoothNumber(data?.resources.cpuTemperatureC ?? null);
+  const smoothPower = useSmoothNumber(data?.resources.powerWatts ?? null);
+  const smoothDisk = useSmoothNumber(data?.resources.disk?.percent ?? null);
+  const smoothDiskUsed = useSmoothNumber(data?.resources.disk?.usedGb ?? null);
+  const smoothDiskTotal = useSmoothNumber(data?.resources.disk?.totalGb ?? null);
+  const smoothRx = useSmoothNumber(data?.resources.network?.rxSecKb ?? null);
+  const smoothTx = useSmoothNumber(data?.resources.network?.txSecKb ?? null);
+  const smoothBandwidth = useSmoothNumber(data?.metrics.aiBandwidthKbs ?? null);
+  const smoothGpuUsed = useSmoothNumber(data?.resources.gpu?.vramUsedMb ?? null);
+
   useEffect(() => {
-    const load = () => api<DashboardData>("/dashboard").then(setData).catch((e) => setError(e.message));
+    const load = () => api<DashboardData>("/dashboard").then((next) => {
+      setData(next);
+      const cpu = next.resources.cpuPercent;
+      const ram = next.resources.ramPercent;
+      if (cpu != null) cpuHistoryRef.current = cpuHistoryRef.current == null ? cpu : cpuHistoryRef.current * 0.65 + cpu * 0.35;
+      if (ram != null) ramHistoryRef.current = ramHistoryRef.current == null ? ram : ramHistoryRef.current * 0.65 + ram * 0.35;
+      setLiveHistory((history) => [...history, {
+        time: new Date().toLocaleTimeString([], { hour: "2-digit", minute: "2-digit", second: "2-digit" }),
+        cpu: cpuHistoryRef.current ?? 0,
+        ram: ramHistoryRef.current ?? 0,
+      }].slice(-36));
+    }).catch((e) => setError(e.message));
     load();
     const timer = window.setInterval(load, 5000);
     return () => window.clearInterval(timer);
@@ -44,18 +76,43 @@ export default function Dashboard() {
     ["Success rate", data.metrics.totalRequests ? `${Math.round(data.metrics.successfulRequests / data.metrics.totalRequests * 100)}%` : "—", Layers3]
   ] as const;
   return (
-    <section>
-      <div className="page-heading"><div><p>Overview</p><h1>System Dashboard</h1></div><span className="live">● Live · 5s refresh</span></div>
-      <div className="stat-grid">{cards.map(([label, value, Icon]) => <article className="card stat" key={label}><Icon size={22}/><div><span>{label}</span><b>{value}</b></div></article>)}</div>
-      <div className="resource-grid">
-        <article className="card resource"><div className="resource-title"><Cpu size={17}/><span>CPU load</span><b>{data.resources.cpuPercent == null ? "Unavailable" : `${data.resources.cpuPercent.toFixed(1)}%`}</b></div><div className="meter"><i style={{ width: `${Math.min(data.resources.cpuPercent || 0, 100)}%` }}/></div><small>System-wide processor utilization</small></article>
-        <article className="card resource"><div className="resource-title"><MemoryStick size={17}/><span>RAM usage</span><b>{data.resources.ramPercent == null ? "Unavailable" : `${data.resources.ramPercent.toFixed(1)}%`}</b></div><div className="meter warm"><i style={{ width: `${Math.min(data.resources.ramPercent || 0, 100)}%` }}/></div><small>{data.resources.ramUsedGb?.toFixed(1) || "—"} / {data.resources.ramTotalGb?.toFixed(1) || "—"} GB · {data.resources.ramAvailableGb?.toFixed(1) || "—"} available</small></article>
-        <article className="card resource"><div className="resource-title"><Activity size={17}/><span>AI response</span><b>{data.metrics.averageResponseMs === null ? "Waiting" : `${Math.round(data.metrics.averageResponseMs)} ms`}</b></div><div className="resource-status">{data.metrics.totalRequests ? `${data.metrics.successfulRequests} successful · ${data.metrics.failedRequests} failed` : "Ready for the next request"}</div></article>
+    <section className="dashboard-page">
+      <div className="page-heading"><div><p>Overview</p><h1>System Dashboard</h1></div><span className="live"><i /> Live · 5s refresh</span></div>
+      <div className="stat-grid">{cards.map(([label, value, Icon]) => <article className="card stat" key={label}><div className="stat-icon"><Icon size={20}/></div><div><span>{label}</span><b>{value}</b></div></article>)}</div>
+      <div className="dashboard-hero-grid">
+        <article className="card live-chart-card">
+          <div className="card-title"><div><p>Live telemetry</p><h2>System performance</h2></div><div className="chart-current"><span>CPU <b>{smoothCpu == null ? "—" : `${smoothCpu.toFixed(1)}%`}</b></span><span>RAM <b>{smoothRam == null ? "—" : `${smoothRam.toFixed(1)}%`}</b></span></div></div>
+          <div className="live-chart">
+            <div className="live-chart-sweep" aria-hidden="true" />
+            <ResponsiveContainer width="100%" height="100%">
+              <AreaChart data={liveHistory} margin={{ top: 8, right: 4, bottom: 0, left: -28 }}>
+                <defs><linearGradient id="cpuLive" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stopColor="#9b87ff" stopOpacity={0.38}/><stop offset="100%" stopColor="#9b87ff" stopOpacity={0}/></linearGradient><linearGradient id="ramLive" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stopColor="#64d8d0" stopOpacity={0.22}/><stop offset="100%" stopColor="#64d8d0" stopOpacity={0}/></linearGradient></defs>
+                <CartesianGrid stroke="#292837" strokeDasharray="3 5" vertical={false}/>
+                <XAxis dataKey="time" tick={{ fill:"#77798b",fontSize:10 }} axisLine={false} tickLine={false} interval="preserveStartEnd"/>
+                <YAxis domain={[0,100]} tick={{ fill:"#77798b",fontSize:10 }} axisLine={false} tickLine={false}/>
+                <Tooltip contentStyle={{ background:"#171724",border:"1px solid #403b54",borderRadius:10,boxShadow:"0 16px 40px rgba(0,0,0,.3)" }} labelStyle={{ color:"#aaa7b8",marginBottom:6 }}/>
+                <Area type="monotone" dataKey="cpu" name="CPU" stroke="#a58cff" fill="url(#cpuLive)" strokeWidth={2.2} isAnimationActive animationDuration={700}/>
+                <Area type="monotone" dataKey="ram" name="Memory" stroke="#64d8d0" fill="url(#ramLive)" strokeWidth={2} isAnimationActive animationDuration={700}/>
+              </AreaChart>
+            </ResponsiveContainer>
+          </div>
+        </article>
+        <article className="card health-card">
+          <div className="card-title"><div><p>System health</p><h2>Hardware</h2></div><Gauge size={18}/></div>
+          <div className="health-ring" style={{ "--health": `${smoothCpu ?? 0}%` } as CSSProperties}><div><strong>{smoothCpu == null ? "—" : `${Math.round(smoothCpu)}%`}</strong><span>CPU load</span></div></div>
+          <div className="health-details">
+            <span><Thermometer size={15}/> Temperature <b>{smoothCpuTemperature == null ? "—" : `${smoothCpuTemperature.toFixed(0)}°C`}</b></span>
+            <span><Zap size={15}/> Power <b>{smoothPower == null ? "—" : `${smoothPower.toFixed(0)}W`}</b></span>
+          </div>
+        </article>
       </div>
-      <div className="resource-grid">
-        <article className="card resource"><div className="resource-title"><Cpu size={17}/><span>Graphics</span></div><b className="resource-primary">{data.resources.gpu?.name || "No GPU detected"}</b><small>{data.resources.gpu?.vramMb ? `${(data.resources.gpu.vramMb / 1024).toFixed(0)} GB reported VRAM · usage unavailable` : "Dedicated VRAM usage unavailable"}</small></article>
-        <article className="card resource"><div className="resource-title"><HardDrive size={17}/><span>Primary disk</span><b>{data.resources.disk ? `${data.resources.disk.percent.toFixed(0)}%` : "—"}</b></div><div className="meter"><i style={{ width: `${data.resources.disk?.percent || 0}%` }}/></div><small>{data.resources.disk ? `${data.resources.disk.usedGb.toFixed(1)} / ${data.resources.disk.totalGb.toFixed(1)} GB used` : "Disk telemetry unavailable"}</small></article>
-        <article className="card resource"><div className="resource-title"><Network size={17}/><span>Network activity</span></div><div className="network-values"><b>{data.resources.network ? `${data.resources.network.rxSecKb.toFixed(1)} KB/s` : "0 KB/s"} <small>down</small></b><b>{data.resources.network ? `${data.resources.network.txSecKb.toFixed(1)} KB/s` : "0 KB/s"} <small>up</small></b></div><small>{data.metrics.aiBandwidthKbs.toFixed(1)} KB/s AI response bandwidth</small></article>
+      <div className="resource-grid monitor-tiles">
+        <article className="card resource monitor-tile"><div className="resource-title"><span className="metric-icon cpu"><Cpu size={16}/></span><span>CPU load</span><b>{smoothCpu == null ? "—" : `${smoothCpu.toFixed(1)}%`}</b></div><div className="meter"><i style={{ width: `${Math.min(smoothCpu || 0, 100)}%` }}/></div><small>Processor utilization</small></article>
+        <article className="card resource monitor-tile"><div className="resource-title"><span className="metric-icon ram"><MemoryStick size={16}/></span><span>RAM usage</span><b>{smoothRam == null ? "—" : `${smoothRam.toFixed(1)}%`}</b></div><div className="meter warm"><i style={{ width: `${Math.min(smoothRam || 0, 100)}%` }}/></div><small>{smoothRamUsed?.toFixed(1) || "—"} / {smoothRamTotal?.toFixed(1) || "—"} GB</small></article>
+        <article className="card resource monitor-tile"><div className="resource-title"><span className="metric-icon response"><Activity size={16}/></span><span>AI response</span><b>{smoothResponse === null ? "—" : `${Math.round(smoothResponse)} ms`}</b></div><div className="compact-success"><i/><span>{data.metrics.successfulRequests} successful · {data.metrics.failedRequests} failed</span></div><small>{smoothBandwidth == null ? "0.0" : smoothBandwidth.toFixed(1)} KB/s bandwidth</small></article>
+        <article className="card resource monitor-tile gpu-tile"><div className="resource-title"><span className="metric-icon gpu"><MonitorCog size={16}/></span><span>Graphics</span></div><b className="resource-primary" title={data.resources.gpu?.name || "No GPU detected"}>{data.resources.gpu?.name || "No GPU detected"}</b><small>{data.resources.gpu?.vramMb ? `${(data.resources.gpu.vramMb / 1024).toFixed(1)} GB VRAM · ${((smoothGpuUsed ?? 0) / 1024).toFixed(1)} GB used` : "Dedicated VRAM unavailable"}</small></article>
+        <article className="card resource monitor-tile"><div className="resource-title"><span className="metric-icon disk"><HardDrive size={16}/></span><span>Primary disk</span><b>{smoothDisk == null ? "—" : `${smoothDisk.toFixed(0)}%`}</b></div><div className="meter"><i style={{ width: `${smoothDisk || 0}%` }}/></div><small>{smoothDiskUsed != null && smoothDiskTotal != null ? `${smoothDiskUsed.toFixed(1)} / ${smoothDiskTotal.toFixed(1)} GB` : "Telemetry unavailable"}</small></article>
+        <article className="card resource monitor-tile"><div className="resource-title"><span className="metric-icon network"><Network size={16}/></span><span>Network</span></div><div className="network-values compact-network"><b>{smoothRx == null ? "0" : smoothRx.toFixed(1)} <small>KB/s down</small></b><b>{smoothTx == null ? "0" : smoothTx.toFixed(1)} <small>KB/s up</small></b></div></article>
       </div>
       <div className="grid-two dashboard-grid">
         <article className="card chart-card"><div className="card-title"><h2>AI request activity</h2><span>Current session</span></div><div className="chart">
@@ -69,6 +126,37 @@ export default function Dashboard() {
       </div>
     </section>
   );
+}
+
+function useSmoothNumber(target: number | null, duration = 650) {
+  const [display, setDisplay] = useState<number | null>(target);
+  const displayRef = useRef<number | null>(target);
+  useEffect(() => {
+    if (target == null) {
+      displayRef.current = null;
+      setDisplay(null);
+      return;
+    }
+    const startValue = displayRef.current ?? target;
+    if (startValue === target) {
+      displayRef.current = target;
+      setDisplay(target);
+      return;
+    }
+    let frame = 0;
+    const start = performance.now();
+    const animate = (now: number) => {
+      const progress = Math.min((now - start) / duration, 1);
+      const eased = 1 - Math.pow(1 - progress, 3);
+      const next = startValue + (target - startValue) * eased;
+      displayRef.current = next;
+      setDisplay(next);
+      if (progress < 1) frame = requestAnimationFrame(animate);
+    };
+    frame = requestAnimationFrame(animate);
+    return () => cancelAnimationFrame(frame);
+  }, [target, duration]);
+  return display;
 }
 
 function BotIcon(props: { size?: number }) { return <Cpu {...props}/>; }
