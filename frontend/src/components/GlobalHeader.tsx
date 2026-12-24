@@ -1,10 +1,16 @@
-import { useState } from "react";
-import { Bell, ChevronDown, Cpu, MemoryStick, Microchip } from "lucide-react";
+import { useEffect, useState } from "react";
+import { Bell, ChevronDown, Cpu, MemoryStick, Microchip, Moon, Sun } from "lucide-react";
 import { useLiveTelemetry } from "../telemetry";
 
 export default function GlobalHeader() {
   const telemetry = useLiveTelemetry();
   const [profileOpen, setProfileOpen] = useState(false);
+  const [theme, setTheme] = useState<"dark" | "light">(() => (localStorage.getItem("localai-theme") as "dark" | "light") || "dark");
+
+  useEffect(() => {
+    document.documentElement.dataset.theme = theme;
+    localStorage.setItem("localai-theme", theme);
+  }, [theme]);
 
   const runningVramMb = (telemetry.runningModels || []).reduce((total, model) => total + (model.size_vram || 0), 0) / 1024 / 1024;
   const reportedVramMb = telemetry.resources?.gpu?.vramMb;
@@ -19,6 +25,7 @@ export default function GlobalHeader() {
         <div className={`ollama-pill ${telemetry.ollamaConnected ? "connected" : ""}`}><i /> Ollama {telemetry.ollamaConnected ? "online" : "checking"}</div>
       </div>
       <div className="header-actions">
+        <button className="header-icon-button" aria-label={`Switch to ${theme === "dark" ? "light" : "dark"} theme`} title={`Switch to ${theme === "dark" ? "light" : "dark"} theme`} onClick={() => setTheme((current) => current === "dark" ? "light" : "dark")}>{theme === "dark" ? <Sun size={18}/> : <Moon size={18}/>}</button>
         <button className="header-icon-button" aria-label="Notifications"><Bell size={18}/><span className="notification-dot"/></button>
         <div className="profile-wrap">
           <button className="profile-button" onClick={() => setProfileOpen((open) => !open)} aria-expanded={profileOpen}>

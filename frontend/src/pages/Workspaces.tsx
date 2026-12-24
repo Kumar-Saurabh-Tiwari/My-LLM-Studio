@@ -1,5 +1,5 @@
 import { FormEvent, useEffect, useState } from "react";
-import { CheckCircle2, FileImage, FileText, LoaderCircle, ScanLine, UploadCloud, X } from "lucide-react";
+import { CheckCircle2, Download, FileImage, FileText, FolderOpen, LoaderCircle, Maximize2, Minimize2, ScanLine, Search, Sparkles, Trash2, UploadCloud, WandSparkles, X } from "lucide-react";
 
 export default function Workspaces({ kind }: { kind: string }) {
   const [text, setText] = useState("");
@@ -10,6 +10,8 @@ export default function Workspaces({ kind }: { kind: string }) {
   const [dragging, setDragging] = useState(false);
   const [previewUrls, setPreviewUrls] = useState<string[]>([]);
   const [selectedIndex, setSelectedIndex] = useState(0);
+  const [runPhase, setRunPhase] = useState("Preparing analysis");
+  const [runProgress, setRunProgress] = useState(0);
 
   useEffect(() => {
     const urls = files.map((file) => file.type.startsWith("image/") ? URL.createObjectURL(file) : "");
@@ -18,6 +20,8 @@ export default function Workspaces({ kind }: { kind: string }) {
     return () => urls.forEach((url) => url && URL.revokeObjectURL(url));
   }, [files]);
 
+  if (kind === "Document Intelligence") return <DocumentVault />;
+
   const addFiles = (incoming: FileList | null) => {
     if (!incoming) return;
     setFiles((current) => [...current, ...Array.from(incoming)].slice(0, 10));
@@ -25,8 +29,28 @@ export default function Workspaces({ kind }: { kind: string }) {
 
   const run = async (event: FormEvent) => {
     event.preventDefault(); setBusy(true); setResult("");
+    setRunPhase(files.length ? "Reading uploaded files" : "Preparing local context");
+    setRunProgress(8);
+    const started = Date.now();
+    const progressTimer = window.setInterval(() => {
+      const elapsed = (Date.now() - started) / 1000;
+      setRunProgress((current) => Math.min(92, Math.max(current, 12 + Math.round(elapsed * 7))));
+      setRunPhase(elapsed < 5 ? "Reading uploaded files" : elapsed < 12 ? "Collecting instruction-specific details" : "Local model is analyzing");
+    }, 300);
     try {
-      if (kind === "OCR Scanner" && files.length) {
+      if (kind === "AI Analyzer" && files.length) {
+        const form = new FormData();
+        for (const file of files) form.append("files", file);
+        form.append("text", text);
+        form.append("instruction", instruction);
+        const response = await fetch("/api/analyze-files", { method: "POST", body: form });
+        if (!response.ok) throw new Error(await response.text());
+        const data = await response.json();
+        const content = data.message?.content || data.content || data.response || JSON.stringify(data, null, 2);
+        setRunProgress(100);
+        setRunPhase("Analysis complete");
+        setResult(content);
+      } else if (kind === "OCR Scanner" && files.length) {
         const form = new FormData();
         for (const file of files) form.append("files", file);
         const response = await fetch("/api/ocr", { method: "POST", body: form });
@@ -40,26 +64,74 @@ export default function Workspaces({ kind }: { kind: string }) {
         setResult(data.message?.content || data.response || JSON.stringify(data, null, 2));
       }
     } catch (error) { setResult(`Error: ${(error as Error).message}`); }
-    finally { setBusy(false); }
+    finally {
+      window.clearInterval(progressTimer);
+      window.setTimeout(() => setBusy(false), 650);
+    }
   };
+
+  if (kind === "AI Analyzer") {
+    const stockInstruction = "Analyze this stock/market image or chart. Identify visible symbols, prices, dates, trends, and indicators; explain what can be observed and clearly state that this is not live market data or financial advice.";
+    const instructionPresets = [
+      ["Detailed analysis", "First identify what the uploaded image or document is. Start with 'Type: ...' on the first line. Then analyze the content in detail, collect relevant evidence, organize findings by section, include important numbers/dates/names, risks or inconsistencies, conclusions and actionable recommendations."],
+      ["Extract information", "Extract all important information requested by the instruction: names, values, dates, labels, totals, locations and relationships. Return a structured list and reference where each item appears."],
+      ["Screenshot explanation", "Explain this screenshot step by step for a non-expert. Identify the interface or document type, summarize visible content, and separate observed facts from interpretations."],
+      ["Compare files", "Compare all uploaded files against the instruction. Identify similarities, differences, changes, contradictions, missing items and supporting evidence."],
+      ["Stock/market chart", stockInstruction],
+      ["Business review", "Review this content for business relevance. Identify opportunities, risks, assumptions, key metrics, decisions required and concrete next actions."]
+    ];
+    return <section className="analyzer-page">
+      <div className="page-heading"><div><p>Local AI workspace</p><h1>AI Analyzer</h1></div><span className="live">● Local analysis</span></div>
+      <form className="analyzer-layout" onSubmit={run}>
+        <div className="analyzer-input-column">
+          <div className={`analyzer-dropzone ${dragging ? "dragging" : ""}`} onDragOver={(event) => { event.preventDefault(); setDragging(true); }} onDragLeave={() => setDragging(false)} onDrop={(event) => { event.preventDefault(); setDragging(false); addFiles(event.dataTransfer.files); }}>
+            <input id="analyzer-files" type="file" multiple accept=".png,.jpg,.jpeg,.pdf,.txt,.md,.csv,.json" onChange={(event) => addFiles(event.target.files)} />
+            {files.length ? <>
+              <div className="analyzer-main-preview">
+                {previewUrls[selectedIndex] ? <img src={previewUrls[selectedIndex]} alt={`Preview of ${files[selectedIndex]?.name}`} /> : <><FileText size={44}/><b>{files[selectedIndex]?.name}</b></>}
+                {busy && <div className="analyzer-scan-line"/>}
+              </div>
+              <div className="analyzer-preview-footer">
+                <div className="analyzer-thumbnails">
+                  {files.map((file, index) => <button type="button" className={selectedIndex === index ? "selected" : ""} key={`${file.name}-${index}`} onClick={() => setSelectedIndex(index)}>
+                    {previewUrls[index] ? <img src={previewUrls[index]} alt="" /> : <FileText size={18}/>}
+                    <span>{file.name}</span>
+                  </button>)}
+                </div>
+                <div className="analyzer-file-actions"><label htmlFor="analyzer-files">Add files</label><button type="button" onClick={() => setFiles([])}>Clear</button></div>
+              </div>
+            </> : <div className="analyzer-empty"><div className="upload-icon"><UploadCloud size={28}/></div><h2>{dragging ? "Release to add" : "Drop screenshots or documents here"}</h2><p>Images, PDFs, text, CSV or JSON · up to 10 files</p><label className="browse-button" htmlFor="analyzer-files">Browse files</label></div>}
+          </div>
+        </div>
+        <div className="analyzer-controls">
+          <div className="analyzer-instruction-head"><b>Instruction</b><span>Choose a preset or write your own</span></div>
+          <textarea className="analyzer-instruction" value={instruction} onChange={(event) => setInstruction(event.target.value)} />
+          <div className="instruction-presets">{instructionPresets.map(([label, preset]) => <button type="button" key={label} onClick={() => setInstruction(preset)}>{label}</button>)}</div>
+          <label>Additional context<textarea className="analyzer-context" value={text} onChange={(event) => setText(event.target.value)} placeholder="Ask a question or add context (for example: compare these charts or explain the numbers)." /></label>
+          <p className="analyzer-note">Images and PDFs are processed locally with OCR. The app does not fetch live stock prices or provide financial advice.</p>
+          <button className="analyzer-run" disabled={busy || (!files.length && !text.trim())}>{busy ? "Analyzing..." : "Run with local model"}</button>
+        </div>
+      </form>
+      {busy && <div className="analyzer-processing" role="status">
+        <div className="analyzer-processing-grid"/>
+        <div className="analyzer-processing-core"><Sparkles size={24}/><i/></div>
+        <div className="analyzer-processing-copy"><span>Local AI processing</span><b>{runPhase}</b><small>Collecting details according to the instruction</small><div><i><em style={{ width: `${runProgress}%` }}/></i><b>{runProgress}%</b></div></div>
+      </div>}
+      {result && <article className="card analyzer-result"><h2>Analysis result</h2><pre>{result}</pre></article>}
+    </section>;
+  }
 
   if (kind === "OCR Scanner") {
     return <section className="ocr-page">
       <div className="page-heading"><div><p>Document intelligence</p><h1>OCR Scanner</h1></div><span className="live">● Local engine</span></div>
       <form className="ocr-layout" onSubmit={run}>
         <div className="ocr-upload-column">
-          <label
-            className={`ocr-dropzone ${dragging ? "dragging" : ""} ${busy ? "scanning" : ""}`}
-            onDragOver={(event) => { event.preventDefault(); setDragging(true); }}
-            onDragLeave={() => setDragging(false)}
-            onDrop={(event) => { event.preventDefault(); setDragging(false); addFiles(event.dataTransfer.files); }}
-          >
+          <label className={`ocr-dropzone ${dragging ? "dragging" : ""} ${busy ? "scanning" : ""}`} onDragOver={(event) => { event.preventDefault(); setDragging(true); }} onDragLeave={() => setDragging(false)} onDrop={(event) => { event.preventDefault(); setDragging(false); addFiles(event.dataTransfer.files); }}>
             <input type="file" multiple accept=".pdf,.png,.jpg,.jpeg" onChange={(event) => addFiles(event.target.files)} />
             {busy ? <div className="scan-stage"><div className="scan-preview">{previewUrls[selectedIndex] ? <img src={previewUrls[selectedIndex]} alt="Document being scanned"/> : <div className="scan-page"/>}<div className="scan-line"/></div><ScanLine size={24}/><b>Scanning documents</b><span>Running local OCR...</span></div> :
               previewUrls[selectedIndex] ? <div className="ocr-large-preview"><img src={previewUrls[selectedIndex]} alt={`Preview of ${files[selectedIndex]?.name}`}/><div className="preview-label"><b>{files[selectedIndex]?.name}</b><span>Click queue item to change preview</span></div></div> :
               <><div className="upload-icon"><UploadCloud size={28}/></div><h2>{dragging ? "Release to add" : "Drop documents here"}</h2><p>PDF, PNG, JPG or JPEG · up to 10 files</p><span className="browse-button">Browse files</span></>}
           </label>
-          <div className="ocr-privacy"><CheckCircle2 size={16}/><div><b>Private by default</b><span>Files are processed locally and not sent to a cloud service.</span></div></div>
         </div>
         <div className="ocr-files-column">
           <div className="ocr-panel-heading"><div><p>Queue</p><h2>{files.length ? `${files.length} document${files.length === 1 ? "" : "s"}` : "No documents"}</h2></div>{files.length > 0 && <button type="button" className="text-button" onClick={() => setFiles([])}>Clear all</button>}</div>
@@ -79,11 +151,171 @@ export default function Workspaces({ kind }: { kind: string }) {
   }
 
   return <section><div className="page-heading"><div><p>Local AI workspace</p><h1>{kind}</h1></div></div>
-    <form className="workspace" onSubmit={run}>
-      {(kind === "OCR Scanner") ? null :
-        <><label>Instruction<textarea value={instruction} onChange={(e) => setInstruction(e.target.value)} /></label><label>{kind === "Code Assistant" ? "Source code" : kind === "Document Intelligence" ? "Document text" : "Input"}<textarea className="large" value={text} onChange={(e) => setText(e.target.value)} /></label></>}
-      <button disabled={busy}>{busy ? "Working..." : kind === "OCR Scanner" ? "Extract text" : "Run with local model"}</button>
-    </form>
+    <form className="workspace" onSubmit={run}><label>Instruction<textarea value={instruction} onChange={(event) => setInstruction(event.target.value)} /></label><label>{kind === "Code Assistant" ? "Source code" : "Input"}<textarea className="large" value={text} onChange={(event) => setText(event.target.value)} /></label><button disabled={busy}>{busy ? "Working..." : "Run with local model"}</button></form>
     {result && <article className="card result"><h2>Result</h2><pre>{result}</pre></article>}
+  </section>;
+}
+
+type VaultDocument = { id: string; name: string; mimeType: string; size: number; text: string; createdAt: string };
+const documentAiCacheKey = "localai-document-ai-cache";
+
+function readDocumentAiCache(): Record<string, string> {
+  try { return JSON.parse(localStorage.getItem(documentAiCacheKey) || "{}"); } catch { return {}; }
+}
+
+function cacheDocumentAi(key: string, value: string) {
+  const cache = readDocumentAiCache();
+  cache[key] = value;
+  const entries = Object.entries(cache).slice(-40);
+  localStorage.setItem(documentAiCacheKey, JSON.stringify(Object.fromEntries(entries)));
+}
+
+function DocumentVault() {
+  const [documents, setDocuments] = useState<VaultDocument[]>([]);
+  const [query, setQuery] = useState("");
+  const [selected, setSelected] = useState<VaultDocument | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [analysis, setAnalysis] = useState("");
+  const [uploadProgress, setUploadProgress] = useState<number | null>(null);
+  const [aiState, setAiState] = useState("");
+  const [aiProgress, setAiProgress] = useState(0);
+  const [aiElapsed, setAiElapsed] = useState(0);
+  const [readerTab, setReaderTab] = useState<"preview" | "text">("preview");
+  const [previewZoom, setPreviewZoom] = useState(100);
+  const [previewFullscreen, setPreviewFullscreen] = useState(false);
+
+  const load = async (search = "") => {
+    const response = await fetch(`/api/documents${search ? `?q=${encodeURIComponent(search)}` : ""}`);
+    if (response.ok) setDocuments(await response.json());
+  };
+  useEffect(() => { void load(); }, []);
+
+  const upload = async (incoming: FileList | null) => {
+    if (!incoming?.length) return;
+    setBusy(true);
+    setUploadProgress(0);
+    const optimistic = Array.from(incoming).map((file) => ({
+      id: `uploading-${crypto.randomUUID()}`,
+      name: file.name,
+      mimeType: file.type,
+      size: file.size,
+      text: "",
+      createdAt: new Date().toISOString(),
+      uploading: true
+    }));
+    setDocuments((current) => [...optimistic as unknown as VaultDocument[], ...current]);
+    const form = new FormData();
+    Array.from(incoming).forEach((file) => form.append("files", file));
+    try {
+      const created = await new Promise<VaultDocument[]>((resolve, reject) => {
+        const request = new XMLHttpRequest();
+        request.open("POST", "/api/documents");
+        request.upload.onprogress = (event) => {
+          if (event.lengthComputable) setUploadProgress(Math.min(100, Math.round(event.loaded / event.total * 100)));
+        };
+        request.onload = () => {
+          if (request.status >= 200 && request.status < 300) {
+            try { resolve(JSON.parse(request.responseText)); } catch { resolve([]); }
+          } else reject(new Error(request.responseText || "Upload failed"));
+        };
+        request.onerror = () => reject(new Error("Upload failed"));
+        request.send(form);
+      });
+      setUploadProgress(100);
+      setDocuments((current) => [...created, ...current.filter((document) => !(document as VaultDocument & { uploading?: boolean }).uploading)]);
+      if (created[0]) setSelected(created[0]);
+    } catch (error) {
+      setDocuments((current) => current.filter((document) => !(document as VaultDocument & { uploading?: boolean }).uploading));
+      setAnalysis(`Upload failed: ${(error as Error).message}`);
+    } finally {
+      setBusy(false);
+      window.setTimeout(() => setUploadProgress(null), 250);
+      await load(query);
+    }
+  };
+  const remove = async (id: string) => {
+    await fetch(`/api/documents/${id}`, { method: "DELETE" });
+    if (selected?.id === id) setSelected(null);
+    await load(query);
+  };
+  const analyze = async (instruction: string) => {
+    if (!selected) return;
+    const cacheKey = `${selected.id}:${instruction}`;
+    const cached = readDocumentAiCache()[cacheKey];
+    if (cached) {
+      setBusy(true);
+      setAiProgress(100);
+      setAiElapsed(0);
+      setAiState("Loaded from local cache");
+      setAnalysis(cached);
+      window.setTimeout(() => { setBusy(false); setAiState(""); }, 180);
+      return;
+    }
+    const started = Date.now();
+    setBusy(true); setAnalysis(""); setAiState("Reading selected document"); setAiProgress(8); setAiElapsed(0);
+    const timer = window.setInterval(() => {
+      const elapsed = (Date.now() - started) / 1000;
+      setAiElapsed(elapsed);
+      setAiProgress((current) => Math.min(92, Math.max(current, Math.round(18 + elapsed * 5))));
+    }, 250);
+    try {
+      await new Promise((resolve) => window.setTimeout(resolve, 120));
+      setAiState("Preparing local context"); setAiProgress(24);
+      const response = await fetch("/api/analyze", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ text: selected.text.slice(0, 6000), instruction }) });
+      if (!response.ok) throw new Error(await response.text());
+      setAiState("Local model is thinking"); setAiProgress(38);
+      const data = await response.json();
+      const content = data.content || data.message?.content || data.response || data.message?.thinking;
+      setAiProgress(100);
+      const result = typeof content === "string" && content.trim()
+        ? content
+        : "The local model returned no text. This may be a temporary Ollama/reasoning-model issue. Try again, or switch to a non-thinking model in Settings.";
+      setAnalysis(result);
+      cacheDocumentAi(cacheKey, result);
+      setAiState("Complete");
+    } catch (error) {
+      setAnalysis(`AI request failed: ${(error as Error).message}`);
+      setAiState("Request failed");
+    } finally {
+      window.clearInterval(timer);
+      window.setTimeout(() => { setBusy(false); setAiState(""); }, 420);
+    }
+  };
+
+  return <section className="document-vault-page">
+    <div className="page-heading"><div><p>Local AI workspace</p><h1>Document Intelligence</h1></div><span className="live">● Private local vault</span></div>
+    <div className="vault-toolbar"><label className="vault-search"><Search size={17}/><input value={query} onChange={(event) => { setQuery(event.target.value); void load(event.target.value); }} placeholder="Search names and document content"/></label><label className={`vault-upload ${busy ? "working" : ""}`}><UploadCloud size={17}/><span>{busy && uploadProgress !== null ? `Uploading ${uploadProgress}%` : busy ? "Working..." : "Add documents"}</span><input type="file" multiple accept=".pdf,.txt,.md,.csv,.json,.png,.jpg,.jpeg" onChange={(event) => void upload(event.target.files)} /></label></div>
+    {uploadProgress !== null && <div className="vault-upload-progress"><div><span>Uploading to local vault</span><b>{uploadProgress}%</b></div><i><em style={{ width: `${uploadProgress}%` }}/></i></div>}
+    <div className="vault-layout">
+      <aside className="vault-library"><div className="vault-panel-heading"><div><p>Local library</p><h2>{documents.length} document{documents.length === 1 ? "" : "s"}</h2></div><FolderOpen size={18}/></div><div className="vault-files">
+        {!documents.length && <div className="vault-empty"><FileText size={30}/><b>Your vault is empty</b><span>Add PDFs, text files or images to build your private local library.</span></div>}
+        {documents.map((document) => <button type="button" className={`vault-file ${selected?.id === document.id ? "selected" : ""}`} key={document.id} onClick={() => { setSelected(document); setAnalysis(""); }}><div className="vault-file-icon"><FileText size={19}/></div><div><b>{document.name}</b><span>{(document.size / 1024 / 1024).toFixed(2)} MB · {new Date(document.createdAt).toLocaleDateString()}</span></div></button>)}
+      </div></aside>
+      <main className="vault-reader">
+        {!selected ? <div className="vault-reader-empty"><Sparkles size={32}/><h2>Select a document</h2><p>Open a file from your vault, then summarize or ask the local model questions about it.</p></div> :
+          <><div className="vault-reader-heading"><div><p>Selected document</p><h2>{selected.name}</h2></div><div><a href={`/api/documents/${selected.id}/open`} target="_blank" rel="noreferrer" title="Open document"><Download size={17}/>Open</a><button type="button" onClick={() => void remove(selected.id)} title="Delete document"><Trash2 size={17}/></button></div></div>
+          <div className="vault-actions"><button type="button" disabled={busy} onClick={() => void analyze("Summarize this document clearly. Include the main purpose, key points, important details, and conclusions.")}><WandSparkles size={16}/>Summarize</button><button type="button" disabled={busy} onClick={() => void analyze("Explain this document in simple terms. Identify unclear concepts and explain them step by step.")}><Sparkles size={16}/>Explain</button><button type="button" disabled={busy} onClick={() => void analyze("Review this document for issues, inconsistencies, missing information, risks, and actionable improvements.")}>Review & improve</button></div>
+          {busy && aiState && <div className="vault-ai-processing">
+            <div className="vault-ai-grid" aria-hidden="true"/>
+            <div className="vault-ai-scan" aria-hidden="true"/>
+            <div className="vault-ai-core"><div className="vault-ai-orbit orbit-a"><i/></div><div className="vault-ai-orbit orbit-b"><i/></div><div className="vault-ai-orb"><Sparkles size={20}/><i/></div></div>
+            <div className="vault-ai-copy"><span>Local AI processing · live</span><b>{aiState}</b><small>Elapsed {aiElapsed.toFixed(1)}s · estimated completion varies by model and document size.</small><div className="vault-ai-progress"><i><em style={{ width: `${aiProgress}%` }}/></i><b>{aiProgress}%</b></div><div className="vault-ai-stages"><i className={aiState === "Reading selected document" ? "active" : "done"}>01 Read</i><i className={aiState === "Preparing local context" ? "active" : aiState !== "Reading selected document" ? "done" : ""}>02 Context</i><i className={aiState === "Local model is thinking" ? "active" : aiState === "Complete" ? "done" : ""}>03 Inference</i></div></div>
+            <div className="vault-ai-status"><LoaderCircle className="spin" size={17}/><span>{aiProgress}% · {aiElapsed.toFixed(1)}s</span></div>
+          </div>}
+          <div className="vault-reader-tabs"><button className={readerTab === "preview" ? "active" : ""} type="button" onClick={() => setReaderTab("preview")}>Document preview</button><button className={readerTab === "text" ? "active" : ""} type="button" onClick={() => setReaderTab("text")}>Extracted text</button></div>
+          {readerTab === "preview" ? <div className="vault-document-preview">
+            {selected.mimeType === "application/pdf" ? <div className="vault-pdf-shell">
+              <div className="vault-preview-toolbar"><span>{selected.name}</span><div><button type="button" onClick={() => setPreviewZoom((zoom) => Math.max(70, zoom - 10))}>−</button><b>{previewZoom}%</b><button type="button" onClick={() => setPreviewZoom((zoom) => Math.min(150, zoom + 10))}>+</button><button type="button" title="Full preview" onClick={() => setPreviewFullscreen(true)}><Maximize2 size={14}/></button></div></div>
+              <iframe title={`Preview ${selected.name}`} src={`/api/documents/${selected.id}/open#toolbar=1&navpanes=0&view=FitH`} style={{ width: `${previewZoom}%` }}/>
+            </div> : <div className="vault-office-preview"><FileText size={42}/><b>{selected.name}</b><span>{selected.mimeType || "Document"} · {(selected.size / 1024).toFixed(1)} KB</span><p>{selected.text.slice(0, 900) || "No extracted preview text."}</p><a href={`/api/documents/${selected.id}/open`} target="_blank" rel="noreferrer">Open original</a></div>}
+          </div> : <div className="vault-text-preview professional-text"><div className="professional-text-heading"><b>Extracted document text</b><span>{selected.text.length.toLocaleString()} characters</span></div><p>{selected.text || "No extracted text is available. Open the original document to view it."}</p></div>}
+          {analysis && <article className="vault-analysis"><div><Sparkles size={16}/><b>Local AI insight</b></div><pre>{analysis}</pre></article>}</>}
+      </main>
+    </div>
+    {previewFullscreen && selected && <div className="vault-full-preview">
+      <div className="vault-full-preview-header"><div><p>Full document preview</p><b>{selected.name}</b></div><button type="button" onClick={() => setPreviewFullscreen(false)}><Minimize2 size={17}/>Exit full preview</button></div>
+      <iframe title={`Full preview ${selected.name}`} src={`/api/documents/${selected.id}/open#toolbar=1&navpanes=0&view=FitH`}/>
+      <div className="vault-full-preview-ai"><button type="button" disabled={busy} onClick={() => void analyze("Summarize this document clearly. Include the main purpose, key points, important details, and conclusions.")}><WandSparkles size={16}/>Summarize</button><button type="button" disabled={busy} onClick={() => void analyze("Explain this document in simple terms. Identify unclear concepts and explain them step by step.")}><Sparkles size={16}/>Explain</button><button type="button" disabled={busy} onClick={() => void analyze("Review this document for issues, inconsistencies, missing information, risks, and actionable improvements.")}>Review & improve</button></div>
+    </div>}
   </section>;
 }

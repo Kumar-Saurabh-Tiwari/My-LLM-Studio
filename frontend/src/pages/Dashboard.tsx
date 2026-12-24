@@ -37,7 +37,14 @@ type DashboardData = {
 };
 
 export default function Dashboard() {
-  const [data, setData] = useState<DashboardData | null>(null);
+  const [data, setData] = useState<DashboardData | null>(() => {
+    try {
+      const cached = localStorage.getItem("localai-dashboard-cache");
+      return cached ? JSON.parse(cached) as DashboardData : null;
+    } catch {
+      return null;
+    }
+  });
   const [error, setError] = useState("");
   const liveTelemetry = useLiveTelemetry();
   const [liveHistory, setLiveHistory] = useState<Array<{ time: string; cpu: number; ram: number }>>([]);
@@ -63,6 +70,8 @@ export default function Dashboard() {
   useEffect(() => {
     const load = () => api<DashboardData>("/dashboard").then((next) => {
       setData(next);
+      try { localStorage.setItem("localai-dashboard-cache", JSON.stringify(next)); } catch {}
+      setError("");
       const cpu = next.resources.cpuPercent;
       const ram = next.resources.ramPercent;
       if (cpu != null) cpuHistoryRef.current = cpuHistoryRef.current == null ? cpu : cpuHistoryRef.current * 0.65 + cpu * 0.35;
@@ -72,12 +81,14 @@ export default function Dashboard() {
         cpu: cpuHistoryRef.current ?? 0,
         ram: ramHistoryRef.current ?? 0,
       }].slice(-36));
-    }).catch((e) => setError(e.message));
-    load();
+    }).catch((e) => {
+      if (!data) setError(e.message);
+    });
+    void load();
     const timer = window.setInterval(load, 5000);
     return () => window.clearInterval(timer);
   }, []);
-  if (error) return <section><h1>Dashboard</h1><div className="error">{error}</div></section>;
+  if (error && !data) return <section><h1>Dashboard</h1><div className="error">{error}</div></section>;
   if (!data) return <section><h1>Dashboard</h1><div className="skeleton" /></section>;
   const canonicalCpu = liveTelemetry.resources?.cpuPercent ?? data.resources.cpuPercent;
   const canonicalRam = liveTelemetry.resources?.ramPercent ?? data.resources.ramPercent;
@@ -128,6 +139,7 @@ export default function Dashboard() {
             <svg viewBox="0 0 160 160" role="img" aria-label="CPU utilization">
               <defs>
                 <linearGradient id="healthArc" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stopColor="#7564ff"/><stop offset="55%" stopColor="#b39cff"/><stop offset="100%" stopColor="#64d8d0"/></linearGradient>
+                <linearGradient id="healthArcLight" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stopColor="#b98961"/><stop offset="55%" stopColor="#d2a77f"/><stop offset="100%" stopColor="#88a88f"/></linearGradient>
                 <filter id="healthGlow"><feGaussianBlur stdDeviation="2.2" result="blur"/><feMerge><feMergeNode in="blur"/><feMergeNode in="SourceGraphic"/></feMerge></filter>
               </defs>
               {Array.from({ length: 24 }).map((_, i) => <line key={i} x1="80" y1="8" x2="80" y2={i % 3 === 0 ? "13" : "11"} className="gauge-tick" transform={`rotate(${i * 15} 80 80)`}/>)}

@@ -11,12 +11,18 @@ type DashboardTelemetry = {
   ollamaConnected?: boolean;
 };
 
+const telemetryCacheKey = "localai-dashboard-cache";
 let snapshot: DashboardTelemetry = {};
+try {
+  const cached = localStorage.getItem(telemetryCacheKey);
+  if (cached) snapshot = JSON.parse(cached) as DashboardTelemetry;
+} catch {}
 const listeners = new Set<() => void>();
 let timer: number | null = null;
 
 function publish(next: DashboardTelemetry) {
   snapshot = next;
+  try { localStorage.setItem(telemetryCacheKey, JSON.stringify(next)); } catch {}
   listeners.forEach((listener) => listener());
 }
 

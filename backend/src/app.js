@@ -28,6 +28,29 @@ function writeDocumentIndex(items) { fs.writeFileSync(documentIndexPath, JSON.st
 const memoryConversations = [];
 let runtimeDefaultModel = process.env.DEFAULT_MODEL || "qwen3.5:4b";
 const aiRequests = [];
+const analyzeCache = new Map();
+const analyzeFilesCache = new Map();
+const ocrCache = new Map();
+let ocrWorkerPromise = null;
+
+async function recognizeImage(buffer) {
+  const hash = crypto.createHash("sha256").update(buffer).digest("hex");
+  if (ocrCache.has(hash)) return ocrCache.get(hash);
+  if (!ocrWorkerPromise) ocrWorkerPromise = Tesseract.createWorker("eng");
+  const worker = await ocrWorkerPromise;
+  const result = await worker.recognize(buffer);
+  const text = result.data.text || "";
+  ocrCache.set(hash, text);
+  if (ocrCache.size > 40) ocrCache.delete(ocrCache.keys().next().value);
+  return text;
+}
+
+async function extractFileText(file) {
+  if (file.mimetype === "application/pdf") return (await pdfParse(file.buffer)).text;
+  if (file.mimetype.startsWith("text/") || /\.(md|csv|json|txt)$/i.test(file.originalname)) return file.buffer.toString("utf8");
+  if (file.mimetype.startsWith("image/")) return recognizeImage(file.buffer);
+  return "";
+}
 
 app.use((req, res, next) => {
   if (!["/api/chat", "/api/analyze"].includes(req.path)) return next();
@@ -315,6 +338,20 @@ app.put("/api/conversations/:id", async (req, res, next) => {
   } catch (error) { next(error); }
 });
 
+app.delete("/api/conversations/:id", async (req, res, next) => {
+  try {
+    if (mongoose.connection.readyState === 1) {
+      const deleted = await Conversation.findByIdAndDelete(req.params.id);
+      if (!deleted) return res.status(404).json({ error: "Conversation not found" });
+    } else {
+      const index = memoryConversations.findIndex((item) => item._id === req.params.id);
+      if (index < 0) return res.status(404).json({ error: "Conversation not found" });
+      memoryConversations.splice(index, 1);
+    }
+    res.status(204).end();
+  } catch (error) { next(error); }
+});
+
 app.post("/api/chat", async (req, res, next) => {
   try {
     const response = await ollamaChat(req.body);
@@ -332,8 +369,25 @@ app.post("/api/chat", async (req, res, next) => {
 app.post("/api/analyze", async (req, res, next) => {
   try {
     const { text = "", instruction = "Analyze the following content.", model = runtimeDefaultModel } = req.body;
-    const response = await generate({ model, stream: false, messages: [{ role: "user", content: `${instruction}\n\n${text}` }] });
-    res.json(await response.json());
+    const cacheKey = crypto.createHash("sha256").update(`${model}\0${instruction}\0${text}`).digest("hex");
+    if (analyzeCache.has(cacheKey)) return res.json({ cached: true, ...analyzeCache.get(cacheKey) });
+    const response = await generate({
+      model,
+      stream: false,
+      think: false,
+      options: { temperature: 0.2, num_predict: 700, top_p: 0.9 },
+      messages: [{ role: "user", content: `${instruction}\n\n${text.slice(0, 6000)}` }]
+    });
+    const raw = await response.json();
+    const content = raw?.message?.content
+      || raw?.response
+      || raw?.content
+      || (typeof raw?.message?.thinking === "string" ? raw.message.thinking : "")
+      || "";
+    const result = { ...raw, content, message: { ...(raw?.message || {}), content } };
+    analyzeCache.set(cacheKey, result);
+    if (analyzeCache.size > 100) analyzeCache.delete(analyzeCache.keys().next().value);
+    res.json({ cached: false, ...result });
   } catch (error) { next(error); }
 });
 
@@ -344,13 +398,96 @@ app.post("/api/ocr", upload.array("files", 10), async (req, res, next) => {
       let text = "";
       if (file.mimetype === "application/pdf") text = (await pdfParse(file.buffer)).text;
       else {
-        const result = await Tesseract.recognize(file.buffer, "eng");
-        text = result.data.text;
+        text = await recognizeImage(file.buffer);
       }
       documents.push({ name: file.originalname, text });
     }
     res.json(documents);
   } catch (error) { next(error); }
+});
+
+app.post("/api/analyze-files", upload.array("files", 10), async (req, res, next) => {
+  try {
+    const instruction = String(req.body.instruction || "Analyze this content and provide key points and recommendations.");
+    const model = String(req.body.model || runtimeDefaultModel);
+    const text = String(req.body.text || "");
+    const extracted = await Promise.all((req.files || []).map(async (file) => ({
+      name: file.originalname,
+      text: await extractFileText(file)
+    })));
+    const extractedBlocks = extracted.map((item) => `## ${item.name}\n${item.text || "[No readable text was extracted]"}`);
+    const combinedText = [text, ...extractedBlocks].filter(Boolean).join("\n\n").slice(0, 6000);
+    const cacheKey = crypto.createHash("sha256").update(`${model}\0${instruction}\0${text}\0${combinedText}`).digest("hex");
+    if (analyzeFilesCache.has(cacheKey)) return res.json({ cached: true, ...analyzeFilesCache.get(cacheKey), extracted: extractedBlocks });
+    const response = await generate({
+      model,
+      stream: false,
+      think: false,
+      options: { temperature: 0.15, num_predict: 900, top_p: 0.9, num_ctx: 4096 },
+      messages: [{ role: "user", content: `User instruction:\n${instruction}\n\nIf the uploads are images or screenshots, first identify the document/item shown (for example: "Passport", "Bank statement", "Stock chart", "Screenshot of <app>", or "Unknown image"). Start the response with that identification on the first line as "Type: ...". Then provide instruction-relevant details. Prefer concise, evidence-based findings over generic filler. Separate observed facts from interpretations and state uncertainty. Do not invent details that OCR or the user did not provide.\n\nUploaded file and OCR context:\n${combinedText}` }]
+    });
+    const raw = await response.json();
+    const content = raw?.message?.content || raw?.response || raw?.content || "";
+    const result = { ...raw, content, message: { ...(raw?.message || {}), content }, extracted: extractedBlocks };
+    analyzeFilesCache.set(cacheKey, result);
+    if (analyzeFilesCache.size > 50) analyzeFilesCache.delete(analyzeFilesCache.keys().next().value);
+    res.json({ cached: false, ...result });
+  } catch (error) { next(error); }
+});
+
+app.get("/api/documents", (req, res) => {
+  const query = String(req.query.q || "").trim().toLowerCase();
+  const documents = readDocumentIndex()
+    .sort((a, b) => b.createdAt.localeCompare(a.createdAt))
+    .filter((item) => !query || [item.name, item.type, item.text].join(" ").toLowerCase().includes(query));
+  res.json(documents);
+});
+
+app.post("/api/documents", upload.array("files", 20), async (req, res, next) => {
+  try {
+    const index = readDocumentIndex();
+    const created = [];
+    for (const file of req.files || []) {
+      let text = "";
+      if (file.mimetype === "application/pdf") text = (await pdfParse(file.buffer)).text;
+      else if (file.mimetype.startsWith("text/") || /\.(md|csv|json|txt)$/i.test(file.originalname)) text = file.buffer.toString("utf8");
+      else if (file.mimetype.startsWith("image/")) text = await recognizeImage(file.buffer);
+      else continue;
+      const id = crypto.randomUUID();
+      const storedName = `${id}-${file.originalname}`.replace(/[<>:"/\\|?*\u0000-\u001F]/g, "_");
+      fs.writeFileSync(path.join(documentVaultDir, storedName), file.buffer);
+      const item = {
+        id,
+        name: file.originalname,
+        storedName,
+        mimeType: file.mimetype,
+        size: file.size,
+        text,
+        createdAt: new Date().toISOString()
+      };
+      index.push(item);
+      created.push(item);
+    }
+    writeDocumentIndex(index);
+    res.status(201).json(created);
+  } catch (error) { next(error); }
+});
+
+app.get("/api/documents/:id/open", (req, res) => {
+  const document = readDocumentIndex().find((item) => item.id === req.params.id);
+  if (!document) return res.status(404).json({ error: "Document not found" });
+  res.setHeader("Content-Type", document.mimeType || "application/octet-stream");
+  res.sendFile(path.join(documentVaultDir, document.storedName));
+});
+
+app.delete("/api/documents/:id", (req, res) => {
+  const index = readDocumentIndex();
+  const document = index.find((item) => item.id === req.params.id);
+  if (!document) return res.status(404).json({ error: "Document not found" });
+  const storedPath = path.join(documentVaultDir, document.storedName);
+  if (fs.existsSync(storedPath)) fs.unlinkSync(storedPath);
+  writeDocumentIndex(index.filter((item) => item.id !== req.params.id));
+  res.status(204).end();
 });
 
 app.use((error, _req, res, _next) => {
