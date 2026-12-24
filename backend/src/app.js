@@ -6,6 +6,9 @@ import Tesseract from "tesseract.js";
 import pdfParse from "pdf-parse";
 import mongoose from "mongoose";
 import os from "node:os";
+import fs from "node:fs";
+import path from "node:path";
+import crypto from "node:crypto";
 import si from "systeminformation";
 import Conversation from "./models/Conversation.js";
 import { health, models, ps, show, generate, pull, remove } from "./services/ollama.service.js";
@@ -15,6 +18,13 @@ app.use(cors());
 app.use(express.json({ limit: "25mb" }));
 
 const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 25 * 1024 * 1024 } });
+const documentVaultDir = path.resolve(process.cwd(), "data", "documents");
+const documentIndexPath = path.resolve(documentVaultDir, "index.json");
+fs.mkdirSync(documentVaultDir, { recursive: true });
+function readDocumentIndex() {
+  try { return JSON.parse(fs.readFileSync(documentIndexPath, "utf8")); } catch { return []; }
+}
+function writeDocumentIndex(items) { fs.writeFileSync(documentIndexPath, JSON.stringify(items, null, 2)); }
 const memoryConversations = [];
 let runtimeDefaultModel = process.env.DEFAULT_MODEL || "qwen3.5:4b";
 const aiRequests = [];
@@ -156,6 +166,24 @@ app.get("/api/dashboard", async (_req, res, next) => {
       const hour = new Date(item.at).getHours();
       buckets.set(hour, (buckets.get(hour) || 0) + 1);
     });
+    const modelCounts = new Map();
+    aiRequests.forEach((item) => modelCounts.set(item.model || "Unknown", (modelCounts.get(item.model || "Unknown") || 0) + 1));
+    const dailyUsage = [];
+    for (let offset = 6; offset >= 0; offset--) {
+      const day = new Date();
+      day.setHours(0, 0, 0, 0);
+      day.setDate(day.getDate() - offset);
+      const nextDay = new Date(day);
+      nextDay.setDate(nextDay.getDate() + 1);
+      dailyUsage.push({
+        date: day.toLocaleDateString(undefined, { month: "short", day: "numeric" }),
+        requests: aiRequests.filter((item) => item.at >= day.getTime() && item.at < nextDay.getTime()).length
+      });
+    }
+    const modelUsage = [...modelCounts.entries()].sort(([, a], [, b]) => b - a).map(([model, requests]) => ({ model, requests }));
+    const todayKey = new Date().toLocaleDateString();
+    const todayRequests = aiRequests.filter((item) => new Date(item.at).toLocaleDateString() === todayKey).length;
+    const responseBytes = aiRequests.reduce((sum, item) => sum + (item.responseBytes || 0), 0);
     res.json({
       defaultModel: runtimeDefaultModel,
       ollamaConnected: true,
@@ -168,9 +196,15 @@ app.get("/api/dashboard", async (_req, res, next) => {
         successfulRequests: success,
         failedRequests: aiRequests.length - success,
         averageResponseMs: averageTime,
-        aiBandwidthKbs: bandwidthKbs
+        aiBandwidthKbs: bandwidthKbs,
+        todayRequests,
+        responseBytes,
+        mostUsedModel: modelUsage[0]?.model || runtimeDefaultModel,
+        peakDayRequests: Math.max(0, ...dailyUsage.map((item) => item.requests))
       },
-      hourlyUsage: [...buckets.entries()].sort(([a], [b]) => a - b).map(([hour, requests]) => ({ hour: `${String(hour).padStart(2, "0")}:00`, requests }))
+      hourlyUsage: [...buckets.entries()].sort(([a], [b]) => a - b).map(([hour, requests]) => ({ hour: `${String(hour).padStart(2, "0")}:00`, requests })),
+      dailyUsage,
+      modelUsage
     });
   } catch (error) { next(error); }
 });

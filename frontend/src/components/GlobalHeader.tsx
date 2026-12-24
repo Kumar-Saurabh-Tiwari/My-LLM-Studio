@@ -1,27 +1,10 @@
-import { useEffect, useState } from "react";
+import { useState } from "react";
 import { Bell, ChevronDown, Cpu, MemoryStick, Microchip } from "lucide-react";
-import { api } from "../api";
-
-type Telemetry = {
-  runningModels?: Array<{ size_vram?: number }>;
-  resources?: {
-    cpuPercent: number | null;
-    ramPercent: number | null;
-    gpu?: { vramMb: number | null; vramUsedMb: number | null } | null;
-  };
-  ollamaConnected?: boolean;
-};
+import { useLiveTelemetry } from "../telemetry";
 
 export default function GlobalHeader() {
-  const [telemetry, setTelemetry] = useState<Telemetry>({});
+  const telemetry = useLiveTelemetry();
   const [profileOpen, setProfileOpen] = useState(false);
-
-  useEffect(() => {
-    const load = () => api<Telemetry>("/dashboard").then(setTelemetry).catch(() => {});
-    load();
-    const timer = window.setInterval(load, 5000);
-    return () => window.clearInterval(timer);
-  }, []);
 
   const runningVramMb = (telemetry.runningModels || []).reduce((total, model) => total + (model.size_vram || 0), 0) / 1024 / 1024;
   const reportedVramMb = telemetry.resources?.gpu?.vramMb;

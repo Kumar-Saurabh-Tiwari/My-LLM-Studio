@@ -1,8 +1,9 @@
 import { useEffect, useRef, useState } from "react";
 import type { CSSProperties } from "react";
 import { Activity, Cpu, Gauge, HardDrive, Layers3, MemoryStick, MonitorCog, Network, Server, Thermometer, Zap } from "lucide-react";
-import { Area, AreaChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
+import { Area, AreaChart, Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import { api } from "../api";
+import { useLiveTelemetry } from "../telemetry";
 
 type DashboardData = {
   defaultModel: string;
@@ -29,13 +30,16 @@ type DashboardData = {
     uptimeSeconds?: number | null;
     processSummary?: { all: number | null; running: number | null; sleeping: number | null; blocked: number | null } | null;
   };
-  metrics: { totalRequests: number; successfulRequests: number; failedRequests: number; averageResponseMs: number | null; aiBandwidthKbs: number };
+  metrics: { totalRequests: number; successfulRequests: number; failedRequests: number; averageResponseMs: number | null; aiBandwidthKbs: number; todayRequests: number; responseBytes: number; mostUsedModel: string; peakDayRequests: number };
   hourlyUsage: Array<{ hour: string; requests: number }>;
+  dailyUsage: Array<{ date: string; requests: number }>;
+  modelUsage: Array<{ model: string; requests: number }>;
 };
 
 export default function Dashboard() {
   const [data, setData] = useState<DashboardData | null>(null);
   const [error, setError] = useState("");
+  const liveTelemetry = useLiveTelemetry();
   const [liveHistory, setLiveHistory] = useState<Array<{ time: string; cpu: number; ram: number }>>([]);
   const cpuHistoryRef = useRef<number | null>(null);
   const ramHistoryRef = useRef<number | null>(null);
@@ -75,6 +79,8 @@ export default function Dashboard() {
   }, []);
   if (error) return <section><h1>Dashboard</h1><div className="error">{error}</div></section>;
   if (!data) return <section><h1>Dashboard</h1><div className="skeleton" /></section>;
+  const canonicalCpu = liveTelemetry.resources?.cpuPercent ?? data.resources.cpuPercent;
+  const canonicalRam = liveTelemetry.resources?.ramPercent ?? data.resources.ramPercent;
   const cards = [
     ["Active model", data.defaultModel, BotIcon],
     ["Ollama", data.ollamaConnected ? "Connected" : "Disconnected", Server],
@@ -95,7 +101,7 @@ export default function Dashboard() {
       <div className="dashboard-hero-grid">
         <article className="card live-chart-card animated-card" style={{ "--glow-delay": "-2.1s", "--glow-duration": "7.2s" } as CSSProperties}>
           <div className="card-edge-light" aria-hidden="true"/>
-          <div className="card-title"><div><p>Live telemetry</p><h2>System performance</h2></div><div className="chart-current"><span>CPU <b>{smoothCpu == null ? "—" : `${smoothCpu.toFixed(1)}%`}</b></span><span>RAM <b>{smoothRam == null ? "—" : `${smoothRam.toFixed(1)}%`}</b></span></div></div>
+          <div className="card-title"><div><p>Live telemetry</p><h2>System performance</h2></div><div className="chart-current"><span>CPU <b>{canonicalCpu == null ? "—" : `${canonicalCpu.toFixed(0)}%`}</b></span><span>RAM <b>{canonicalRam == null ? "—" : `${canonicalRam.toFixed(0)}%`}</b></span></div></div>
           <div className="live-chart">
             <div className="live-chart-sweep" aria-hidden="true" />
             <div className="live-chart-aurora" aria-hidden="true" />
@@ -118,7 +124,7 @@ export default function Dashboard() {
         <article className="card health-card animated-card" style={{ "--glow-delay": "-4.3s", "--glow-duration": "6.4s" } as CSSProperties}>
           <div className="card-edge-light" aria-hidden="true"/>
           <div className="card-title"><div><p>System health</p><h2>Hardware</h2></div><Gauge size={18}/></div>
-          <div className="health-gauge" style={{ "--gauge": `${Math.min(smoothCpu ?? 0, 100) * 2.64}deg` } as CSSProperties}>
+          <div className="health-gauge" style={{ "--gauge": `${Math.min(canonicalCpu ?? 0, 100) * 2.64}deg` } as CSSProperties}>
             <svg viewBox="0 0 160 160" role="img" aria-label="CPU utilization">
               <defs>
                 <linearGradient id="healthArc" x1="0" y1="0" x2="1" y2="1"><stop offset="0%" stopColor="#7564ff"/><stop offset="55%" stopColor="#b39cff"/><stop offset="100%" stopColor="#64d8d0"/></linearGradient>
@@ -126,12 +132,12 @@ export default function Dashboard() {
               </defs>
               {Array.from({ length: 24 }).map((_, i) => <line key={i} x1="80" y1="8" x2="80" y2={i % 3 === 0 ? "13" : "11"} className="gauge-tick" transform={`rotate(${i * 15} 80 80)`}/>)}
               <circle cx="80" cy="80" r="62" className="gauge-track"/>
-              <circle cx="80" cy="80" r="62" className="gauge-progress" pathLength="264" strokeDasharray={`${264 * (Math.min(smoothCpu ?? 0, 100) / 100)} 264`} transform="rotate(-132 80 80)"/>
+              <circle cx="80" cy="80" r="62" className="gauge-progress" pathLength="264" strokeDasharray={`${264 * (Math.min(canonicalCpu ?? 0, 100) / 100)} 264`} transform="rotate(-132 80 80)"/>
               <circle cx="80" cy="80" r="48" className="gauge-inner"/>
             </svg>
             <div className="health-orbit health-orbit-one" aria-hidden="true"><i /></div>
             <div className="health-orbit health-orbit-two" aria-hidden="true"><i /></div>
-            <div className="health-gauge-value"><strong>{smoothCpu == null ? "—" : `${Math.round(smoothCpu)}%`}</strong><span>CPU load</span></div>
+            <div className="health-gauge-value"><strong>{canonicalCpu == null ? "—" : `${Math.round(canonicalCpu)}%`}</strong><span>CPU load</span></div>
           </div>
           <div className="health-details">
             <span><Thermometer size={15}/> Temperature <b>{smoothCpuTemperature == null ? "—" : `${smoothCpuTemperature.toFixed(0)}°C`}</b></span>
@@ -161,8 +167,51 @@ export default function Dashboard() {
         <article className="card"><h2>Installed models</h2>{data.installedModels.map((model) => <div className="row" key={model.name}><b>{model.name}</b><span>{model.details?.parameter_size || "Size unavailable"} · {model.details?.quantization_level || "—"}</span></div>)}</article>
         <article className="card"><h2>Recent conversations</h2>{data.conversations.length ? data.conversations.map((item, i) => <div className="row" key={i}><b>{item.title}</b><span>{item.updatedAt ? new Date(item.updatedAt).toLocaleString() : "Recent"}</span></div>) : <p className="muted">No conversations yet.</p>}</article>
       </div>
+      <div className="llm-insights-grid">
+        <article className="card llm-daily-card">
+          <div className="daily-card-heading">
+            <div><p>LLM activity</p><h2>Requests by day</h2></div>
+            <div className="daily-card-actions"><span><small>Today</small><b>{data.metrics.todayRequests}</b></span><span><small>Peak</small><b>{data.metrics.peakDayRequests}</b></span></div>
+          </div>
+          <div className="daily-chart">
+            <ResponsiveContainer width="100%" height="100%">
+              <BarChart data={data.dailyUsage}>
+                <defs><linearGradient id="dailyBar" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stopColor="#d1c9ff"/><stop offset="38%" stopColor="#9b87ff"/><stop offset="100%" stopColor="#5541d7"/></linearGradient></defs>
+                <CartesianGrid stroke="#303044" strokeDasharray="2 7" vertical={false}/>
+                <XAxis dataKey="date" tick={{ fill:"#8c8da0",fontSize:9 }} axisLine={false} tickLine={false} dy={7}/>
+                <YAxis allowDecimals={false} tick={{ fill:"#77798b",fontSize:9 }} axisLine={false} tickLine={false} width={24}/>
+                <Tooltip cursor={{ fill:"rgba(155,135,255,.055)" }} contentStyle={{ background:"#171724",border:"1px solid #50476d",borderRadius:10,boxShadow:"0 12px 38px rgba(0,0,0,.35)" }} formatter={(value) => [`${value} requests`, "Activity"]}/>
+                <Bar dataKey="requests" fill="url(#dailyBar)" radius={[7,7,2,2]} maxBarSize={34} isAnimationActive animationDuration={900}/>
+              </BarChart>
+            </ResponsiveContainer>
+          </div>
+        </article>
+        <article className="card llm-model-card">
+          <div className="card-title"><div><p>Model intelligence</p><h2>Usage leaders</h2></div></div>
+          {data.modelUsage.length ? data.modelUsage.slice(0,5).map((item, index) => {
+            const max = data.modelUsage[0]?.requests || 1;
+            return <div className="model-usage-row" key={item.model}><span className="model-rank">{String(index + 1).padStart(2,"0")}</span><div><b title={item.model}>{item.model}</b><i><em style={{ width:`${item.requests/max*100}%` }}/></i></div><strong>{item.requests}</strong></div>;
+          }) : <div className="empty-insight">No model usage recorded yet.</div>}
+        </article>
+        <article className="card llm-summary-card">
+          <p>LLM footprint</p>
+          <div><span>Total requests</span><b>{data.metrics.totalRequests}</b></div>
+          <div><span>Today</span><b>{data.metrics.todayRequests}</b></div>
+          <div><span>Most used</span><b title={data.metrics.mostUsedModel}>{data.metrics.mostUsedModel}</b></div>
+          <div><span>Avg. response</span><b>{data.metrics.averageResponseMs == null ? "—" : `${Math.round(data.metrics.averageResponseMs)} ms`}</b></div>
+          <div><span>Response data</span><b>{formatBytes(data.metrics.responseBytes)}</b></div>
+          <div><span>Peak day</span><b>{data.metrics.peakDayRequests}</b></div>
+        </article>
+      </div>
     </section>
   );
+}
+
+function formatBytes(bytes: number) {
+  if (!bytes) return "0 B";
+  const units = ["B","KB","MB","GB"];
+  const index = Math.min(Math.floor(Math.log(bytes)/Math.log(1024)), units.length-1);
+  return `${(bytes / Math.pow(1024,index)).toFixed(index ? 1 : 0)} ${units[index]}`;
 }
 
 function useSmoothNumber(target: number | null, duration = 650) {
