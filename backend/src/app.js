@@ -354,11 +354,16 @@ app.delete("/api/conversations/:id", async (req, res, next) => {
 
 app.post("/api/chat", async (req, res, next) => {
   try {
+    if (!Array.isArray(req.body?.messages) || req.body.messages.length === 0) {
+      return res.status(400).json({ error: "At least one chat message is required." });
+    }
     const payload = { ...req.body, think: req.body.think ?? false };
     const response = await ollamaChat(payload);
     if (req.body.stream !== false) {
       res.setHeader("Content-Type", "application/x-ndjson");
       res.setHeader("Cache-Control", "no-cache");
+      res.setHeader("X-Accel-Buffering", "no");
+      res.flushHeaders();
       for await (const chunk of response.body) res.write(chunk);
       res.end();
     } else {

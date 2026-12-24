@@ -63,30 +63,46 @@ export default function Chat() {
     abortRef.current = controller;
     try {
       const response = await fetch("/api/chat", { method: "POST", headers: { "Content-Type": "application/json" }, signal: controller.signal, body: JSON.stringify({ model, stream: true, messages: history }) });
-      if (!response.ok || !response.body) throw new Error(await response.text());
+      if (!response.ok) throw new Error(await response.text());
+      if (!response.body) throw new Error("The chat server did not return a readable response.");
       const reader = response.body.getReader();
       const decoder = new TextDecoder();
       let buffer = "";
+      const appendStreamPart = (part: unknown) => {
+        if (!part || typeof part !== "object") return;
+        const payload = part as {
+          message?: { content?: string; thinking?: string };
+          response?: string;
+          content?: string;
+          error?: string;
+        };
+        const text = payload.error
+          || payload.message?.content
+          || payload.message?.thinking
+          || payload.response
+          || payload.content
+          || "";
+        if (text) setMessages((current) => current.map((message, index) => index === current.length - 1 ? { ...message, content: message.content + text } : message));
+      };
+      const parseLines = (text: string) => {
+        text.split(/\r?\n/).forEach((line) => {
+          const trimmed = line.trim();
+          if (!trimmed) return;
+          try { appendStreamPart(JSON.parse(trimmed)); } catch { /* ignore incomplete/non-JSON lines */ }
+        });
+      };
       while (true) {
         const { done, value } = await reader.read();
         buffer += decoder.decode(value || new Uint8Array(), { stream: !done });
-        const lines = buffer.split("\n"); buffer = lines.pop() || "";
-        for (const line of lines) {
-          if (!line.trim()) continue;
-          try {
-            const part = JSON.parse(line);
-            const text = part.message?.content || "";
-            setMessages((current) => current.map((m, i) => i === current.length - 1 ? { ...m, content: m.content + text } : m));
-          } catch {}
+        const newlineIndex = buffer.lastIndexOf("\n");
+        if (newlineIndex >= 0) {
+          parseLines(buffer.slice(0, newlineIndex));
+          buffer = buffer.slice(newlineIndex + 1);
         }
-        if (done) break;
-      }
-      if (buffer.trim()) {
-        try {
-          const part = JSON.parse(buffer);
-          const text = part.message?.content || "";
-          if (text) setMessages((current) => current.map((m, i) => i === current.length - 1 ? { ...m, content: m.content + text } : m));
-        } catch {}
+        if (done) {
+          if (buffer.trim()) parseLines(buffer);
+          break;
+        }
       }
     } catch (e) {
       if ((e as Error).name !== "AbortError") setMessages((current) => current.map((m, i) => i === current.length - 1 ? { ...m, content: `Error: ${(e as Error).message}` } : m));
