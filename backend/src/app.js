@@ -28,12 +28,13 @@ const storagePreviewLimit = 256 * 1024;
 const windowsGpuCounterScript = [
   "$ErrorActionPreference = 'Stop'",
   "$paths = @('\\GPU Engine(*)\\Utilization Percentage', '\\GPU Adapter Memory(*)\\Dedicated Usage', '\\GPU Adapter Memory(*)\\Shared Usage')",
-  "$samples = (Get-Counter -Counter $paths -ErrorAction Stop).CounterSamples",
-  "$engineGroups = @($samples | Where-Object { $_.Path -like '*\\Utilization Percentage' -and $_.InstanceName -match 'engtype_' } | Group-Object { $_.InstanceName -replace '^pid_\\d+_', '' })",
+  "$samples = @()",
+  "foreach ($counterPath in $paths) { try { $samples += @(Get-Counter -Counter $counterPath -ErrorAction Stop | ForEach-Object { $_.CounterSamples } | Where-Object { $_.Status -eq 0 }) } catch { } }",
+  "$engineGroups = @($samples | Where-Object { $_.Path -like '*\\Utilization Percentage' -and $_.InstanceName -match 'engtype_' -and $_.InstanceName -notmatch '(^|_)Total$' } | Group-Object { $_.InstanceName -replace '^pid_\\d+_', '' })",
   "$engineLoads = @($engineGroups | ForEach-Object { [double](($_.Group | Measure-Object -Property CookedValue -Sum).Sum) })",
   "$utilization = if ($engineLoads.Count -gt 0) { [Math]::Round([Math]::Min(100, [Math]::Max(0, ($engineLoads | Measure-Object -Maximum).Maximum)), 1) } else { $null }",
-  "$dedicated = @($samples | Where-Object { $_.Path -like '*\\Dedicated Usage' })",
-  "$shared = @($samples | Where-Object { $_.Path -like '*\\Shared Usage' })",
+  "$dedicated = @($samples | Where-Object { $_.Path -like '*\\Dedicated Usage' -and $_.InstanceName -notmatch '(^|_)Total$' })",
+  "$shared = @($samples | Where-Object { $_.Path -like '*\\Shared Usage' -and $_.InstanceName -notmatch '(^|_)Total$' })",
   "$dedicatedMb = if ($dedicated.Count -gt 0) { [Math]::Round((($dedicated | Measure-Object -Property CookedValue -Sum).Sum) / 1MB, 1) } else { $null }",
   "$sharedMb = if ($shared.Count -gt 0) { [Math]::Round((($shared | Measure-Object -Property CookedValue -Sum).Sum) / 1MB, 1) } else { $null }",
   "[PSCustomObject]@{ utilizationPercent = $utilization; dedicatedUsedMb = $dedicatedMb; sharedUsedMb = $sharedMb } | ConvertTo-Json -Compress"
@@ -262,8 +263,8 @@ async function liveSystem() {
   const usedMemory = memory?.active ?? (totalMemory ? totalMemory - (memory.available || 0) : null);
   const reportedVramMb = Number(controller?.vram) > 0 ? Number(controller.vram) : null;
   const dedicatedVramMb = reportedVramMb && !controller?.vramDynamic ? reportedVramMb : null;
-  const reportedVramUsedMb = controller?.vramUsed != null && Number.isFinite(Number(controller.vramUsed))
-    ? Number(controller.vramUsed)
+  const reportedVramUsedMb = (controller?.memoryUsed ?? controller?.vramUsed) != null && Number.isFinite(Number(controller?.memoryUsed ?? controller?.vramUsed))
+    ? Number(controller?.memoryUsed ?? controller?.vramUsed)
     : null;
   const gpuUtilizationPercent = controller?.utilizationGpu != null && Number.isFinite(Number(controller.utilizationGpu))
     ? Math.max(0, Math.min(100, Number(controller.utilizationGpu)))
