@@ -29,8 +29,10 @@ export default function App() {
     <div className="app-shell">
       <aside>
         <div className="brand"><span>LA</span><b>LocalAI Studio</b></div>
-        <nav>{links.map(([to, label, Icon]) => (
-          <NavLink key={to} to={to} end={to === "/"}><Icon size={18} /><span>{label}</span></NavLink>
+        <nav>{links.map(([to, label, Icon], index) => (
+          <NavLink key={to} to={to} end={to === "/"} style={{ "--icon-delay": `${-(index * 0.37)}s` } as React.CSSProperties}>
+            <span className="nav-icon"><Icon size={18} /></span><span>{label}</span>
+          </NavLink>
         ))}</nav>
       </aside>
       <main>
