@@ -18,7 +18,14 @@ type SettingsData = {
   defaultModel: string;
   availableModels: string[];
   modelProfiles?: ModelProfile[];
-  hardware?: { totalRamGb: number; availableRamGb: number; cpuModel: string; logicalCpuCount: number; gpu: string | null; cpuPercent: number | null };
+  hardware?: {
+    totalRamGb: number;
+    availableRamGb: number;
+    cpuModel: string;
+    logicalCpuCount: number;
+    gpu: { name: string; vramMb: number | null; vramUsedMb: number | null; vramType: "dedicated" | "shared"; utilizationPercent: number | null; temperatureC: number | null } | null;
+    cpuPercent: number | null;
+  };
 };
 
 export default function Settings() {
@@ -62,7 +69,18 @@ export default function Settings() {
         <button onClick={save} disabled={!selected || selected === settings?.defaultModel}><Check size={16}/>Save model</button>
         {status && <p className="status">{status}</p>}
       </article>
-      <article className="card"><h2>Current hardware</h2>{hardware && <dl className="settings-list"><div><dt>System RAM</dt><dd>{hardware.totalRamGb} GB total · {hardware.availableRamGb} GB available</dd></div><div><dt>CPU</dt><dd>{hardware.cpuModel}</dd></div><div><dt>Live CPU</dt><dd>{hardware.cpuPercent == null ? "Unavailable" : `${hardware.cpuPercent.toFixed(1)}%`}</dd></div><div><dt>Logical cores</dt><dd>{hardware.logicalCpuCount}</dd></div></dl>} {hardware?.gpu && <p className="gpu-note">{hardware.gpu}</p>}</article>
+      <article className="card"><h2>Current hardware</h2>{hardware && <dl className="settings-list">
+        <div><dt>System RAM</dt><dd>{hardware.totalRamGb} GB total · {hardware.availableRamGb} GB available</dd></div>
+        <div><dt>CPU</dt><dd>{hardware.cpuModel}</dd></div>
+        <div><dt>Live CPU</dt><dd>{hardware.cpuPercent == null ? "Unavailable" : `${hardware.cpuPercent.toFixed(1)}%`}</dd></div>
+        <div><dt>Logical cores</dt><dd>{hardware.logicalCpuCount}</dd></div>
+        {hardware.gpu && <>
+          <div><dt>GPU</dt><dd>{hardware.gpu.name}</dd></div>
+          <div><dt>GPU load</dt><dd>{hardware.gpu.utilizationPercent == null ? "Unavailable" : `${hardware.gpu.utilizationPercent.toFixed(1)}%`}</dd></div>
+          <div><dt>{hardware.gpu.vramType === "dedicated" ? "Dedicated VRAM" : "Shared GPU memory"}</dt><dd>{hardware.gpu.vramUsedMb == null ? "Usage unavailable" : `${(hardware.gpu.vramUsedMb / 1024).toFixed(1)} GB used${hardware.gpu.vramMb ? ` / ${(hardware.gpu.vramMb / 1024).toFixed(1)} GB` : ""}`}</dd></div>
+          {hardware.gpu.temperatureC != null && <div><dt>GPU temperature</dt><dd>{hardware.gpu.temperatureC.toFixed(1)}°C</dd></div>}
+        </>}
+      </dl>}</article>
     </div>
     <article className="card remote-ollama-guidance">
       <h2>Use this PC on your local network</h2>

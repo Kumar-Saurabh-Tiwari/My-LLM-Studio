@@ -5,15 +5,18 @@ import multer from "multer";
 import Tesseract from "tesseract.js";
 import pdfParse from "pdf-parse";
 import mongoose from "mongoose";
+import { execFile } from "node:child_process";
 import os from "node:os";
 import fs from "node:fs";
 import path from "node:path";
 import crypto from "node:crypto";
+import { promisify } from "node:util";
 import si from "systeminformation";
 import Conversation from "./models/Conversation.js";
 import { health, models, ps, show, generate, pull, remove } from "./services/ollama.service.js";
 
 const app = express();
+const execFileAsync = promisify(execFile);
 app.use(cors());
 app.use(express.json({ limit: "25mb" }));
 
@@ -22,6 +25,21 @@ const documentVaultDir = path.resolve(process.cwd(), "data", "documents");
 const documentIndexPath = path.resolve(documentVaultDir, "index.json");
 const storagePageSize = 500;
 const storagePreviewLimit = 256 * 1024;
+const windowsGpuCounterScript = [
+  "$ErrorActionPreference = 'Stop'",
+  "$paths = @('\\GPU Engine(*)\\Utilization Percentage', '\\GPU Adapter Memory(*)\\Dedicated Usage', '\\GPU Adapter Memory(*)\\Shared Usage')",
+  "$samples = (Get-Counter -Counter $paths -ErrorAction Stop).CounterSamples",
+  "$engineGroups = @($samples | Where-Object { $_.Path -like '*\\Utilization Percentage' -and $_.InstanceName -match 'engtype_' } | Group-Object { $_.InstanceName -replace '^pid_\\d+_', '' })",
+  "$engineLoads = @($engineGroups | ForEach-Object { [double](($_.Group | Measure-Object -Property CookedValue -Sum).Sum) })",
+  "$utilization = if ($engineLoads.Count -gt 0) { [Math]::Round([Math]::Min(100, [Math]::Max(0, ($engineLoads | Measure-Object -Maximum).Maximum)), 1) } else { $null }",
+  "$dedicated = @($samples | Where-Object { $_.Path -like '*\\Dedicated Usage' })",
+  "$shared = @($samples | Where-Object { $_.Path -like '*\\Shared Usage' })",
+  "$dedicatedMb = if ($dedicated.Count -gt 0) { [Math]::Round((($dedicated | Measure-Object -Property CookedValue -Sum).Sum) / 1MB, 1) } else { $null }",
+  "$sharedMb = if ($shared.Count -gt 0) { [Math]::Round((($shared | Measure-Object -Property CookedValue -Sum).Sum) / 1MB, 1) } else { $null }",
+  "[PSCustomObject]@{ utilizationPercent = $utilization; dedicatedUsedMb = $dedicatedMb; sharedUsedMb = $sharedMb } | ConvertTo-Json -Compress"
+].join("; ");
+const gpuCounterCache = { updatedAt: 0, value: null, pending: null };
+let gpuCounterWarningShown = false;
 const storageMediaTypes = new Map([
   [".png", { previewKind: "image", mimeType: "image/png" }],
   [".jpg", { previewKind: "image", mimeType: "image/jpeg" }],
@@ -143,6 +161,39 @@ const analyzeFilesCache = new Map();
 const ocrCache = new Map();
 let ocrWorkerPromise = null;
 
+async function windowsGpuCounters() {
+  if (process.platform !== "win32") return null;
+  if (gpuCounterCache.pending) return gpuCounterCache.pending;
+  if (Date.now() - gpuCounterCache.updatedAt < 4000) return gpuCounterCache.value;
+
+  gpuCounterCache.pending = execFileAsync("powershell.exe", ["-NoLogo", "-NoProfile", "-NonInteractive", "-Command", windowsGpuCounterScript], {
+    timeout: 3000,
+    windowsHide: true,
+    maxBuffer: 64 * 1024
+  }).then(({ stdout }) => {
+    const raw = JSON.parse(stdout.trim());
+    const numberOrNull = (value) => value == null || !Number.isFinite(Number(value)) ? null : Number(value);
+    return {
+      utilizationPercent: numberOrNull(raw.utilizationPercent),
+      dedicatedUsedMb: numberOrNull(raw.dedicatedUsedMb),
+      sharedUsedMb: numberOrNull(raw.sharedUsedMb)
+    };
+  }).catch((error) => {
+    if (!gpuCounterWarningShown) {
+      console.warn(`Windows GPU performance counters are unavailable: ${error.message}`);
+      gpuCounterWarningShown = true;
+    }
+    return null;
+  }).then((value) => {
+    gpuCounterCache.value = value;
+    gpuCounterCache.updatedAt = Date.now();
+    return value;
+  }).finally(() => {
+    gpuCounterCache.pending = null;
+  });
+  return gpuCounterCache.pending;
+}
+
 async function recognizeImage(buffer) {
   const hash = crypto.createHash("sha256").update(buffer).digest("hex");
   if (ocrCache.has(hash)) return ocrCache.get(hash);
@@ -180,7 +231,7 @@ const requestModel = req.body?.model || runtimeDefaultModel;
 });
 
 async function liveSystem() {
-  const [currentLoad, memory, graphics, cpuTemp, fans, battery, fsSize, networkStats, systemInfo, cpuInfo, osInfo, timeInfo, processes] = await Promise.all([
+  const [currentLoad, memory, graphics, cpuTemp, fans, battery, fsSize, networkStats, systemInfo, cpuInfo, osInfo, timeInfo, processes, gpuCounters] = await Promise.all([
     si.currentLoad().catch(() => null),
     si.mem().catch(() => null),
     si.graphics().catch(() => null),
@@ -193,11 +244,17 @@ async function liveSystem() {
     si.cpu().catch(() => null),
     si.osInfo().catch(() => null),
     si.time().catch(() => null),
-    si.processes().catch(() => null)
+    si.processes().catch(() => null),
+    windowsGpuCounters()
   ]);
-  const controller = graphics?.controllers?.find((item) =>
-    /nvidia/i.test(`${item?.vendor || ""} ${item?.model || ""}`)
-  ) || null;
+  const controllers = (graphics?.controllers || []).filter((item) =>
+    item?.model && !/microsoft basic display|remote display|virtual display/i.test(`${item.vendor || ""} ${item.model}`)
+  );
+  const isDedicatedController = (item) => Number(item?.vram) > 0 && !item?.vramDynamic;
+  const controller = controllers.find(isDedicatedController)
+    || controllers.find((item) => /nvidia/i.test(`${item?.vendor || ""} ${item?.model || ""}`))
+    || controllers[0]
+    || null;
   const disk = fsSize?.find((item) => item.mount?.match(/^[A-Z]:/i)) || fsSize?.[0];
   const network = networkStats?.[0];
   const cpuPercent = currentLoad?.currentLoad ?? null;
@@ -205,9 +262,13 @@ async function liveSystem() {
   const usedMemory = memory?.active ?? (totalMemory ? totalMemory - (memory.available || 0) : null);
   const reportedVramMb = Number(controller?.vram) > 0 ? Number(controller.vram) : null;
   const dedicatedVramMb = reportedVramMb && !controller?.vramDynamic ? reportedVramMb : null;
-  const sharedVramMb = !dedicatedVramMb
-    ? (reportedVramMb || (totalMemory ? Math.round(totalMemory / 1024 / 1024) : null))
+  const reportedVramUsedMb = controller?.vramUsed != null && Number.isFinite(Number(controller.vramUsed))
+    ? Number(controller.vramUsed)
     : null;
+  const gpuUtilizationPercent = controller?.utilizationGpu != null && Number.isFinite(Number(controller.utilizationGpu))
+    ? Math.max(0, Math.min(100, Number(controller.utilizationGpu)))
+    : gpuCounters?.utilizationPercent ?? null;
+  const windowsVramUsedMb = dedicatedVramMb ? gpuCounters?.dedicatedUsedMb : gpuCounters?.sharedUsedMb;
   return {
     cpuPercent,
     ramPercent: totalMemory ? usedMemory / totalMemory * 100 : null,
@@ -218,12 +279,13 @@ async function liveSystem() {
     fanRpm: fans?.[0]?.rpm ?? null,
     powerWatts: battery?.hasBattery ? battery?.powerConsumption : null,
     batteryPercent: battery?.percent ?? null,
-    gpu: controller ? {
-      name: controller.model || "Unknown GPU",
-      vramMb: dedicatedVramMb || sharedVramMb,
+    gpu: controller || gpuCounters ? {
+      name: controller?.model || "Unknown GPU",
+      vramMb: dedicatedVramMb || reportedVramMb,
       vramType: dedicatedVramMb ? "dedicated" : "shared",
-      vramUsedMb: controller.vramUsed || null,
-      temperatureC: controller.temperatureGpu ?? null
+      vramUsedMb: reportedVramUsedMb ?? windowsVramUsedMb ?? null,
+      utilizationPercent: gpuUtilizationPercent,
+      temperatureC: controller?.temperatureGpu ?? null
     } : null,
     disk: disk ? { totalGb: disk.size / 1024 / 1024 / 1024, usedGb: disk.used / 1024 / 1024 / 1024, percent: disk.use } : null,
     network: network ? { rxSecKb: network.rx_sec / 1024, txSecKb: network.tx_sec / 1024 } : null,
@@ -390,7 +452,7 @@ app.get("/api/settings", async (_req, res, next) => {
         availableRamGb: Number((system.ramAvailableGb || os.freemem() / 1024 / 1024 / 1024).toFixed(1)),
         cpuModel: cpus[0]?.model || "Unknown CPU",
         logicalCpuCount: cpus.length,
-        gpu: system.gpu ? `${system.gpu.name}${system.gpu.vramMb ? ` · ${system.gpu.vramMb} MB ${system.gpu.vramType === "dedicated" ? "dedicated" : "shared"} VRAM` : ""}` : null,
+        gpu: system.gpu,
         cpuPercent: system.cpuPercent,
         cpuTemperatureC: system.cpuTemperatureC,
         fanRpm: system.fanRpm,
