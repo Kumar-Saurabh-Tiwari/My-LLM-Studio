@@ -151,12 +151,32 @@ ollama list
 
 To use a different model, set `DEFAULT_MODEL` in `backend/.env` or select an installed model in the UI.
 
+## Run on your local network (desktop and mobile)
+
+The standard Windows development command performs the LAN setup automatically:
+
+```powershell
+npm install
+npm run dev
+```
+
+The launcher detects the active LAN IPv4 address, ensures the Windows Firewall rules for ports 5173, 3001, and 11434, starts Ollama with `OLLAMA_HOST=0.0.0.0:11434`, and starts the frontend/backend listeners on all interfaces. If Windows requests administrator approval for firewall setup, approve it once. The launcher prints the mobile URL in the terminal, for example:
+
+```text
+http://192.168.1.20:5173
+```
+
+Open that URL on another computer or phone on the same Wi-Fi/network. The frontend proxies `/api` to the backend on the host PC, so mobile clients do not need to enter port 3001. Keep devices on the same network and disable router/client isolation if enabled.
+
+If firewall setup is cancelled or cannot be elevated, add the three rules manually from an Administrator PowerShell. You can find the address manually with `ipconfig`; the launcher normally prints it automatically.
+
 ## Environment variables
 
 Root/backend environment examples:
 
 ```dotenv
 PORT=3001
+HOST=0.0.0.0
 OLLAMA_URL=http://localhost:11434
 DEFAULT_MODEL=qwen3.5:4b
 MONGODB_URI=mongodb://127.0.0.1:27017/localai-studio
@@ -166,6 +186,7 @@ CHROMA_URL=http://localhost:8000
 | Variable | Purpose | Default |
 |---|---|---|
 | `PORT` | Backend/API port | `3001` |
+| `HOST` | Backend bind address | `0.0.0.0` |
 | `OLLAMA_URL` | Ollama HTTP base URL | `http://localhost:11434` |
 | `DEFAULT_MODEL` | Initial/fallback model | `qwen3.5:4b` |
 | `MONGODB_URI` | Optional MongoDB connection | local Docker URI |

@@ -4,4 +4,5 @@ import { connectDatabase } from "./config/database.js";
 
 const port = Number(process.env.PORT || 3001);
 await connectDatabase(process.env.MONGODB_URI);
-app.listen(port, () => console.log(`LocalAI backend listening on http://localhost:${port}`));
+const host = process.env.HOST || "0.0.0.0";
+app.listen(port, host, () => console.log(`LocalAI backend listening on http://${host}:${port}`));
