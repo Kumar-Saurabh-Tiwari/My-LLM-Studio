@@ -42,6 +42,7 @@ The app is not a hosted SaaS or a replacement for Ollama; it is a management and
 - AI Analyzer for screenshots, PDFs, text, CSV and JSON;
 - document previews, file queues, extracted text, and instruction presets;
 - Document Intelligence vault for uploads, search, preview, OCR text, and local AI actions;
+- Windows Storage Explorer with quick access to Desktop, Downloads, Documents, Pictures, Music, and Videos; read-only browsing, media previews, and downloads across accessible drives;
 - local extraction/caching with Tesseract and `pdf-parse`.
 
 #### AI Analyzer workflow
@@ -167,6 +168,8 @@ http://192.168.1.20:5173
 ```
 
 Open that URL on another computer or phone on the same Wi-Fi/network. The frontend proxies `/api` to the backend on the host PC, so mobile clients do not need to enter port 3001. Keep devices on the same network and disable router/client isolation if enabled.
+
+Storage Explorer can browse and download files accessible to the Windows account running the app. Anyone who can reach the app on the network can use this feature, so use only a trusted private network and never port-forward the app to the public internet. The browser does not modify or delete files.
 
 If firewall setup is cancelled or cannot be elevated, add the three rules manually from an Administrator PowerShell. You can find the address manually with `ipconfig`; the launcher normally prints it automatically.
 

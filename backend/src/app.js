@@ -20,7 +20,117 @@ app.use(express.json({ limit: "25mb" }));
 const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 25 * 1024 * 1024 } });
 const documentVaultDir = path.resolve(process.cwd(), "data", "documents");
 const documentIndexPath = path.resolve(documentVaultDir, "index.json");
+const storagePageSize = 500;
+const storagePreviewLimit = 256 * 1024;
+const storageMediaTypes = new Map([
+  [".png", { previewKind: "image", mimeType: "image/png" }],
+  [".jpg", { previewKind: "image", mimeType: "image/jpeg" }],
+  [".jpeg", { previewKind: "image", mimeType: "image/jpeg" }],
+  [".gif", { previewKind: "image", mimeType: "image/gif" }],
+  [".webp", { previewKind: "image", mimeType: "image/webp" }],
+  [".bmp", { previewKind: "image", mimeType: "image/bmp" }],
+  [".avif", { previewKind: "image", mimeType: "image/avif" }],
+  [".mp4", { previewKind: "video", mimeType: "video/mp4" }],
+  [".webm", { previewKind: "video", mimeType: "video/webm" }],
+  [".mov", { previewKind: "video", mimeType: "video/quicktime" }],
+  [".m4v", { previewKind: "video", mimeType: "video/x-m4v" }],
+  [".mp3", { previewKind: "audio", mimeType: "audio/mpeg" }],
+  [".wav", { previewKind: "audio", mimeType: "audio/wav" }],
+  [".ogg", { previewKind: "audio", mimeType: "audio/ogg" }],
+  [".m4a", { previewKind: "audio", mimeType: "audio/mp4" }],
+  [".aac", { previewKind: "audio", mimeType: "audio/aac" }],
+  [".flac", { previewKind: "audio", mimeType: "audio/flac" }]
+]);
+const storageTextExtensions = new Set([".txt", ".md", ".csv", ".json", ".log", ".xml", ".yaml", ".yml", ".js", ".jsx", ".ts", ".tsx", ".py", ".html", ".css", ".ini", ".cfg", ".conf", ".sql"]);
 fs.mkdirSync(documentVaultDir, { recursive: true });
+
+function storageError(message, status) {
+  const error = new Error(message);
+  error.status = status;
+  return error;
+}
+
+function availableStorageDrives() {
+  if (process.platform !== "win32") throw storageError("Storage Explorer is available on Windows only", 501);
+  const drives = [];
+  for (let letter = 65; letter <= 90; letter++) {
+    const root = `${String.fromCharCode(letter)}:\\`;
+    try {
+      if (fs.statSync(root).isDirectory()) {
+        fs.accessSync(root, fs.constants.R_OK);
+        drives.push(root);
+      }
+    } catch {
+      // A drive letter may be unused, disconnected, or inaccessible to this user.
+    }
+  }
+  return drives;
+}
+
+function availableQuickAccessFolders() {
+  if (process.platform !== "win32") throw storageError("Storage Explorer is available on Windows only", 501);
+  const folders = [
+    { name: "Desktop", directory: "Desktop", icon: "desktop" },
+    { name: "Downloads", directory: "Downloads", icon: "downloads" },
+    { name: "Documents", directory: "Documents", icon: "documents" },
+    { name: "Pictures", directory: "Pictures", icon: "pictures" },
+    { name: "Music", directory: "Music", icon: "music" },
+    { name: "Videos", directory: "Videos", icon: "videos" }
+  ];
+  return folders.flatMap((folder) => {
+    try {
+      const location = fs.realpathSync.native(path.win32.join(os.homedir(), folder.directory));
+      const resolved = resolveStoragePath(location);
+      if (!fs.statSync(resolved.path).isDirectory()) return [];
+      fs.accessSync(resolved.path, fs.constants.R_OK);
+      return [{ name: folder.name, path: resolved.path, icon: folder.icon }];
+    } catch (error) {
+      if (error.code === "ENOENT" || error.code === "ENOTDIR" || error.code === "EACCES" || error.code === "EPERM" || [400, 403, 404].includes(error.status)) return [];
+      throw error;
+    }
+  });
+}
+
+function resolveStoragePath(input) {
+  if (process.platform !== "win32") throw storageError("Storage Explorer is available on Windows only", 501);
+  if (typeof input !== "string" || !/^[a-z]:[\\/]/i.test(input)) {
+    throw storageError("Choose a path on an available local drive", 400);
+  }
+  const resolved = path.win32.resolve(input);
+  const root = path.win32.parse(resolved).root;
+  if (path.win32.relative(root, resolved).split(path.win32.sep).some((segment) => segment.includes(":"))) {
+    throw storageError("Alternate data stream paths are not supported", 400);
+  }
+  if (!availableStorageDrives().some((drive) => drive.toLowerCase() === root.toLowerCase())) {
+    throw storageError("Drive is unavailable or inaccessible", 404);
+  }
+  const segments = path.win32.relative(root, resolved).split(path.win32.sep).filter(Boolean);
+  let current = root;
+  for (let index = 0; index < segments.length; index++) {
+    current = path.win32.join(current, segments[index]);
+    const entry = fs.lstatSync(current);
+    if (entry.isSymbolicLink()) throw storageError("Browsing through linked folders is not allowed", 403);
+    if (index < segments.length - 1 && !entry.isDirectory()) {
+      throw storageError("A path segment is not a folder", 400);
+    }
+  }
+  return { path: resolved, root };
+}
+
+function storageFileType(name) {
+  const extension = path.win32.extname(name).toLowerCase();
+  if (storageMediaTypes.has(extension)) return storageMediaTypes.get(extension);
+  if (storageTextExtensions.has(extension)) return { previewKind: "text", mimeType: "text/plain" };
+  return { previewKind: null, mimeType: null };
+}
+
+function passStorageError(error, next) {
+  if (error.code === "ENOENT") error.status = 404;
+  else if (error.code === "EACCES" || error.code === "EPERM") error.status = 403;
+  else if (error.code === "ENOTDIR") error.status = 400;
+  next(error);
+}
+
 function readDocumentIndex() {
   try { return JSON.parse(fs.readFileSync(documentIndexPath, "utf8")); } catch { return []; }
 }
@@ -480,6 +590,100 @@ app.post("/api/analyze-files", upload.array("files", 10), async (req, res, next)
     if (analyzeFilesCache.size > 50) analyzeFilesCache.delete(analyzeFilesCache.keys().next().value);
     res.json({ cached: false, ...result });
   } catch (error) { next(error); }
+});
+
+app.get("/api/storage/drives", (_req, res, next) => {
+  try {
+    res.json(availableStorageDrives().map((root) => ({ name: root.slice(0, 2), path: root })));
+  } catch (error) { passStorageError(error, next); }
+});
+
+app.get("/api/storage/quick-access", (_req, res, next) => {
+  try {
+    res.json(availableQuickAccessFolders());
+  } catch (error) { passStorageError(error, next); }
+});
+
+app.get("/api/storage/browse", (req, res, next) => {
+  try {
+    const target = resolveStoragePath(req.query.path);
+    const directory = fs.statSync(target.path);
+    if (!directory.isDirectory()) throw storageError("Choose a folder to browse", 400);
+    const offset = Number(req.query.offset || 0);
+    if (!Number.isSafeInteger(offset) || offset < 0) throw storageError("Invalid folder offset", 400);
+    const children = fs.readdirSync(target.path, { withFileTypes: true })
+      .filter((entry) => !entry.isSymbolicLink() && (entry.isDirectory() || entry.isFile()))
+      .sort((left, right) => Number(right.isDirectory()) - Number(left.isDirectory()) || left.name.localeCompare(right.name, undefined, { numeric: true, sensitivity: "base" }));
+    const page = children.slice(offset, offset + storagePageSize);
+    let inaccessibleCount = 0;
+    const entries = [];
+    for (const entry of page) {
+      const entryPath = path.win32.join(target.path, entry.name);
+      let stats;
+      try {
+        stats = fs.lstatSync(entryPath);
+      } catch (error) {
+        if (error.code === "EACCES" || error.code === "EPERM") {
+          inaccessibleCount++;
+          continue;
+        }
+        throw error;
+      }
+      if (stats.isSymbolicLink()) continue;
+      const type = stats.isDirectory() ? "directory" : stats.isFile() ? "file" : null;
+      if (!type) continue;
+      entries.push({
+        name: entry.name,
+        path: entryPath,
+        type,
+        size: type === "file" ? stats.size : null,
+        modifiedAt: stats.mtime.toISOString(),
+        ...(type === "file" ? storageFileType(entry.name) : {})
+      });
+    }
+    res.json({
+      path: target.path,
+      parentPath: target.path.toLowerCase() === target.root.toLowerCase() ? null : path.win32.dirname(target.path),
+      entries,
+      inaccessibleCount,
+      nextOffset: offset + page.length < children.length ? offset + page.length : null
+    });
+  } catch (error) { passStorageError(error, next); }
+});
+
+app.get("/api/storage/preview", (req, res, next) => {
+  try {
+    const target = resolveStoragePath(req.query.path);
+    const stats = fs.statSync(target.path);
+    if (!stats.isFile()) throw storageError("Choose a file to preview", 400);
+    const fileType = storageFileType(target.path);
+    if (fileType.previewKind === "image" || fileType.previewKind === "video" || fileType.previewKind === "audio") {
+      res.setHeader("Content-Security-Policy", "default-src 'none'; sandbox");
+      res.setHeader("X-Content-Type-Options", "nosniff");
+      res.type(fileType.mimeType).sendFile(target.path);
+      return;
+    }
+    if (fileType.previewKind !== "text") throw storageError("Preview is not available for this file type. Download it to open it.", 415);
+    const descriptor = fs.openSync(target.path, "r");
+    let buffer;
+    try {
+      buffer = Buffer.alloc(Math.min(stats.size, storagePreviewLimit));
+      if (buffer.length) fs.readSync(descriptor, buffer, 0, buffer.length, 0);
+    } finally {
+      fs.closeSync(descriptor);
+    }
+    res.json({ text: buffer.toString("utf8"), truncated: stats.size > storagePreviewLimit });
+  } catch (error) { passStorageError(error, next); }
+});
+
+app.get("/api/storage/download", (req, res, next) => {
+  try {
+    const target = resolveStoragePath(req.query.path);
+    if (!fs.statSync(target.path).isFile()) throw storageError("Choose a file to download", 400);
+    res.download(target.path, path.win32.basename(target.path), (error) => {
+      if (error && !res.headersSent) passStorageError(error, next);
+    });
+  } catch (error) { passStorageError(error, next); }
 });
 
 app.get("/api/documents", (req, res) => {

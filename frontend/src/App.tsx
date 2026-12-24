@@ -1,6 +1,6 @@
 import { NavLink, Route, Routes } from "react-router-dom";
 import type { CSSProperties } from "react";
-import { Bot, BookOpen, Boxes, ChartNoAxesCombined, Code2, FileScan, LayoutDashboard, MessageSquareText, Settings as SettingsIcon, Sparkles, WandSparkles, Workflow } from "lucide-react";
+import { Bot, BookOpen, Boxes, ChartNoAxesCombined, Code2, FileScan, HardDrive, LayoutDashboard, MessageSquareText, Settings as SettingsIcon, Sparkles, WandSparkles, Workflow } from "lucide-react";
 import Dashboard from "./pages/Dashboard";
 import Models from "./pages/Models";
 import Chat from "./pages/Chat";
@@ -8,6 +8,7 @@ import Workspaces from "./pages/Workspaces";
 import Help from "./pages/Help";
 import Settings from "./pages/Settings";
 import PromptGenerator from "./pages/PromptGenerator";
+import Storage from "./pages/Storage";
 import GlobalHeader from "./components/GlobalHeader";
 
 const links = [
@@ -18,6 +19,7 @@ const links = [
   ["/analyze", "AI Analyzer", ChartNoAxesCombined],
   ["/code", "Code Assistant", Code2],
   ["/documents", "Document Intelligence", Bot],
+  ["/storage", "Storage Explorer", HardDrive],
   ["/tools", "AI Tools", Sparkles],
   ["/prompt-generator", "Prompt Generator", WandSparkles],
   ["/agents", "AI Agents", Workflow],
@@ -47,6 +49,7 @@ export default function App() {
           <Route path="/analyze" element={<Workspaces key="AI Analyzer" kind="AI Analyzer" />} />
           <Route path="/code" element={<Workspaces key="Code Assistant" kind="Code Assistant" />} />
           <Route path="/documents" element={<Workspaces key="Document Intelligence" kind="Document Intelligence" />} />
+          <Route path="/storage" element={<Storage />} />
           <Route path="/tools" element={<Workspaces key="AI Tools" kind="AI Tools" />} />
           <Route path="/prompt-generator" element={<PromptGenerator />} />
           <Route path="/agents" element={<Workspaces key="AI Agents" kind="AI Agents" />} />

@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
-import { Check, Cpu } from "lucide-react";
+import { ArrowUpRight, Check, Cpu, FolderOpen } from "lucide-react";
+import { Link } from "react-router-dom";
 import { api } from "../api";
 
 type ModelProfile = {
@@ -76,6 +77,15 @@ export default function Settings() {
         <summary>Use Ollama on a different computer instead</summary>
         <p>Set <code>OLLAMA_URL=http://&lt;OLLAMA-PC-IP&gt;:11434</code> in <code>backend/.env</code> and restart the backend. Ollama must listen on the local network and its private-network firewall must allow port <code>11434</code>.</p>
       </details>
+    </article>
+    <article className="card storage-access-card">
+      <div className="storage-access-heading"><div className="setting-icon"><FolderOpen /></div><div><h2>Shared storage &amp; media files</h2><p className="muted">Browse files on this computer's C: drive and other accessible drives, including from another device on your local network.</p></div></div>
+      <ol>
+        <li>On another device connected to the same trusted Wi-Fi/network, open <code>http://&lt;PC-IP&gt;:5173/storage</code>, replacing <code>&lt;PC-IP&gt;</code> with this computer's local IP address.</li>
+        <li>Browse folders, preview supported images, audio/video, and text files, and download files. The browser does not modify or delete your files.</li>
+      </ol>
+      <Link className="storage-access-link" to="/storage">Open Storage Explorer <ArrowUpRight size={16} /></Link>
+      <p className="estimate-note">Anyone who can reach this app on your network can browse and download files your Windows account can access. Keep access limited to trusted devices; do not expose the app directly to the internet.</p>
     </article>
     {profile && <article className="card model-guidance">
       <div className="guidance-heading"><div><p>Selected model profile</p><h2>{profile.name}</h2></div><span className={profile.ramFit ? "fit good" : "fit caution"}>{profile.ramFit ? "Fits estimated RAM" : "May exceed comfortable RAM"}</span></div>
