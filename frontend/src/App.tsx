@@ -1,4 +1,5 @@
 import { NavLink, Route, Routes } from "react-router-dom";
+import type { CSSProperties } from "react";
 import { Bot, BookOpen, Boxes, ChartNoAxesCombined, Code2, FileScan, LayoutDashboard, MessageSquareText, Settings as SettingsIcon, Sparkles, WandSparkles, Workflow } from "lucide-react";
 import Dashboard from "./pages/Dashboard";
 import Models from "./pages/Models";
@@ -30,7 +31,7 @@ export default function App() {
       <aside>
         <div className="brand"><span>LA</span><b>LocalAI Studio</b></div>
         <nav>{links.map(([to, label, Icon], index) => (
-          <NavLink key={to} to={to} end={to === "/"} style={{ "--icon-delay": `${-(index * 0.37)}s` } as React.CSSProperties}>
+          <NavLink key={to} to={to} end={to === "/"} style={{ "--icon-delay": `${-(index * 0.37)}s` } as CSSProperties}>
             <span className="nav-icon"><Icon size={18} /></span><span>{label}</span>
           </NavLink>
         ))}</nav>

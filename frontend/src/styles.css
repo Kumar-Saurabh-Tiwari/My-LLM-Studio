@@ -13,6 +13,15 @@ nav { display:flex; flex-direction:column; gap:3px; }
 nav a { color:#aaa7b8; text-decoration:none; display:flex; align-items:center; gap:10px; padding:9px 10px; border-radius:9px; font-size:14px; transition:.2s ease; }
 nav a:hover { color:white; background:#1b1828; transform:translateX(2px); }
 nav a.active { color:white; background:linear-gradient(90deg,rgba(157,120,255,.24),rgba(255,145,110,.06)); box-shadow: inset 3px 0 #bd83ff; }
+nav a .nav-icon { width:22px;height:22px;display:grid;place-items:center;position:relative;color:inherit; }
+nav a .nav-icon:before { content:"";position:absolute;inset:-5px;border-radius:50%;background:rgba(157,120,255,.13);filter:blur(5px);opacity:0;transform:scale(.55);transition:.25s ease; }
+nav a .nav-icon svg { position:relative;z-index:1;overflow:visible;transition:transform .28s cubic-bezier(.2,.8,.2,1),filter .28s ease;animation:navIconBreathe 4.2s ease-in-out infinite;animation-delay:var(--icon-delay,0s); }
+nav a:hover .nav-icon:before,nav a.active .nav-icon:before { opacity:1;transform:scale(1);animation:navIconHalo 1.8s ease-in-out infinite; }
+nav a:hover .nav-icon svg { transform:translateY(-2px) scale(1.12) rotate(-4deg);filter:drop-shadow(0 0 5px rgba(181,158,255,.85)); }
+nav a.active .nav-icon svg { color:#c8bdff;filter:drop-shadow(0 0 5px rgba(181,158,255,.95));animation:navIconActive 2.8s ease-in-out infinite;animation-delay:var(--icon-delay,0s); }
+@keyframes navIconBreathe { 0%,100% { transform:translateY(0) } 50% { transform:translateY(-1px) } }
+@keyframes navIconActive { 0%,100% { transform:scale(1) rotate(0deg) } 45% { transform:scale(1.10) rotate(-3deg) } 55% { transform:scale(1.10) rotate(3deg) } }
+@keyframes navIconHalo { 50% { opacity:.45;transform:scale(1.28) } }
 main { min-width:0; background: linear-gradient(145deg,rgba(255,255,255,.012),transparent 35%); }
 section { max-width:1200px; margin:auto; padding:34px 38px 60px; animation:pageIn .42s cubic-bezier(.2,.8,.2,1); }
 @keyframes pageIn { from { opacity:0; transform:translateY(8px) } to { opacity:1; transform:none } }

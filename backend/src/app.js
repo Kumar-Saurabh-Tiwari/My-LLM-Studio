@@ -22,6 +22,7 @@ const aiRequests = [];
 app.use((req, res, next) => {
   if (!["/api/chat", "/api/analyze"].includes(req.path)) return next();
   const started = Date.now();
+const requestModel = req.body?.model || runtimeDefaultModel;
   let responseBytes = 0;
   const originalWrite = res.write.bind(res);
   res.write = (chunk, ...args) => {
@@ -29,7 +30,7 @@ app.use((req, res, next) => {
     return originalWrite(chunk, ...args);
   };
   res.once("finish", () => {
-    aiRequests.push({ at: Date.now(), duration: Date.now() - started, success: res.statusCode < 400, responseBytes });
+    aiRequests.push({ at: Date.now(), duration: Date.now() - started, success: res.statusCode < 400, responseBytes, model: requestModel, endpoint: req.path });
     if (aiRequests.length > 500) aiRequests.shift();
   });
   next();
