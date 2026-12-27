@@ -40,7 +40,7 @@ The app is not a hosted SaaS or a replacement for Ollama; it is a management and
 
 Voice recognition uses the browser's Web Speech service and may send audio to that provider. Spoken replies start while Ollama is still generating text. Jarvis uses an installed browser voice, preferring a male-sounding voice when one is available; it does not imitate a specific actor or character. Web search is opt-in; enabling it sends each prompt to DuckDuckGo. Instant answers may be incomplete, and a direct, clickable search link is shown when none are found.
 
-Enable **Always-on Jarvis** under Settings to use the “Hey Jarvis” wake phrase across the app. Listening pauses when the app tab is hidden and resumes when it is visible; a browser may still restrict microphone recognition. The floating Jarvis control starts a manual voice request when wake-word mode is off. During speech, Jarvis keeps one recognition session available for “stop” or a new spoken request, filters likely speech-synthesis echo, and returns to listening after it speaks.
+Enable **Always-on Jarvis** under Settings to use the “Hey Jarvis” wake phrase across the app. Listening pauses when the app tab is hidden and resumes when it is visible; a browser may still restrict microphone recognition. Settings also lets you hide or show the floating Talk button. During speech, Jarvis keeps one recognition session available for “stop” or a new spoken request, filters likely speech-synthesis echo, and returns to listening after it speaks.
 
 ### Document and image tools
 

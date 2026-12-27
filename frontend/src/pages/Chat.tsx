@@ -2,6 +2,7 @@ import { FormEvent, KeyboardEvent, useEffect, useRef, useState } from "react";
 import ReactMarkdown from "react-markdown";
 import { ArrowUp, Bot, Check, Copy, Globe2, MessageSquarePlus, Mic, Pencil, RotateCcw, Square, Trash2 } from "lucide-react";
 import { api } from "../api";
+import { setJarvisChatVoiceSession } from "../jarvisSettings";
 import { cleanSpeechText, isVoiceStopCommand, preferredSpeechVoice, splitSpeechChunks } from "../voice";
 
 type Model = { name: string };
@@ -112,6 +113,7 @@ export default function Chat() {
     voiceModeRef.current = "idle";
     recognitionRef.current?.stop();
     window.speechSynthesis?.cancel();
+    setJarvisChatVoiceSession(false);
   }, []);
   const sendMessage = async (text: string, searchWeb = webSearch, onStreamText?: (chunk: string) => void): Promise<string | null> => {
     const prompt = text.trim();
@@ -288,7 +290,7 @@ export default function Chat() {
   };
   runVoiceTurnRef.current = runVoiceTurn;
   const stopVoice = () => {
-    const wasConversation = voiceModeRef.current === "conversation";
+    const wasVoiceSession = voiceModeRef.current !== "idle";
     voiceSessionRef.current += 1;
     voiceModeRef.current = "idle";
     voiceTurnPendingRef.current = false;
@@ -304,7 +306,10 @@ export default function Chat() {
     recognitionRef.current?.stop();
     recognitionRef.current = null;
     window.speechSynthesis?.cancel();
-    if (wasConversation && abortRef.current) abortRef.current.abort();
+    if (wasVoiceSession) {
+      setJarvisChatVoiceSession(false);
+      if (abortRef.current) abortRef.current.abort();
+    }
   };
   const startRecognition = () => {
     if (recognitionRef.current) return;
@@ -317,6 +322,7 @@ export default function Chat() {
       voiceModeRef.current = "idle";
       setVoiceMode("idle");
       setVoicePhase("idle");
+      setJarvisChatVoiceSession(false);
       setVoiceStatus("Voice input is not supported in this browser. Try Chrome or Edge.");
       return;
     }
@@ -340,9 +346,9 @@ export default function Chat() {
       if (voiceModeRef.current === "dictation") {
         setInput((current) => [current.trimEnd(), phrase].filter(Boolean).join(" "));
       } else if (voiceModeRef.current === "conversation" && voiceTurnPendingRef.current) {
-        if (voiceSpeakingRef.current) {
-          const stopRequest = isVoiceStopCommand(phrase);
-          if (!stopRequest) {
+        const stopRequest = isVoiceStopCommand(phrase);
+        if (voiceSpeakingRef.current || stopRequest) {
+          if (voiceSpeakingRef.current && !stopRequest) {
             const heard = phrase.toLowerCase().match(/[a-z0-9']+/g) || [];
             const spoken = voiceSpeechTextRef.current.toLowerCase().match(/[a-z0-9']+/g) || [];
             const spokenSet = new Set(spoken);
@@ -395,6 +401,7 @@ export default function Chat() {
       voiceModeRef.current = "idle";
       setVoiceMode("idle");
       setVoicePhase("idle");
+      setJarvisChatVoiceSession(false);
       setVoiceStatus(event.error === "not-allowed" || event.error === "service-not-allowed"
         ? "Microphone access was denied. Allow microphone access in your browser settings."
         : `Voice input failed: ${event.error}`);
@@ -432,6 +439,7 @@ export default function Chat() {
     if (streaming || voiceModeRef.current !== "idle") return;
     voiceModeRef.current = "dictation";
     setVoiceMode("dictation");
+    setJarvisChatVoiceSession(true);
     startRecognition();
   };
   const toggleVoiceConversation = () => {
@@ -451,6 +459,7 @@ export default function Chat() {
     voiceModeRef.current = "conversation";
     setVoiceMode("conversation");
     setVoicePhase("listening");
+    setJarvisChatVoiceSession(true);
     startRecognition();
   };
   const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {

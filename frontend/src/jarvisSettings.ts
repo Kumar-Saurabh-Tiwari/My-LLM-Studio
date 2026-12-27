@@ -1,4 +1,5 @@
 const wakeWordSettingKey = "localai-jarvis-wake-word";
+const launcherSettingKey = "localai-jarvis-floating-button";
 const wakeWordSettingEvent = "localai-jarvis-wake-word-change";
 const chatVoiceSessionEvent = "localai-jarvis-chat-voice-session";
 
@@ -8,6 +9,15 @@ export function getJarvisWakeWordEnabled() {
 
 export function setJarvisWakeWordEnabled(enabled: boolean) {
   localStorage.setItem(wakeWordSettingKey, String(enabled));
+  window.dispatchEvent(new Event(wakeWordSettingEvent));
+}
+
+export function getJarvisFloatingLauncherEnabled() {
+  return localStorage.getItem(launcherSettingKey) !== "false";
+}
+
+export function setJarvisFloatingLauncherEnabled(enabled: boolean) {
+  localStorage.setItem(launcherSettingKey, String(enabled));
   window.dispatchEvent(new Event(wakeWordSettingEvent));
 }
 

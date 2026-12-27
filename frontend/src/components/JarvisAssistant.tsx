@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { AudioLines, Bot, Globe2, MicOff, X } from "lucide-react";
+import { useLocation } from "react-router-dom";
 import { api } from "../api";
-import { getJarvisWakeWordEnabled, subscribeToJarvisWakeWordSetting } from "../jarvisSettings";
+import { getJarvisFloatingLauncherEnabled, getJarvisWakeWordEnabled, subscribeToJarvisChatVoiceSession, subscribeToJarvisWakeWordSetting } from "../jarvisSettings";
 import { cleanSpeechText, preferredSpeechVoice, splitSpeechChunks } from "../voice";
 
 type Phase = "standby" | "listening" | "thinking" | "speaking" | "error";
@@ -33,7 +34,10 @@ type SearchResult = {
 };
 
 export default function JarvisAssistant() {
+  const location = useLocation();
   const [wakeEnabled, setWakeEnabled] = useState(getJarvisWakeWordEnabled);
+  const [launcherEnabled, setLauncherEnabled] = useState(getJarvisFloatingLauncherEnabled);
+  const [chatVoiceActive, setChatVoiceActive] = useState(false);
   const [open, setOpen] = useState(false);
   const [phase, setPhase] = useState<Phase>("standby");
   const [status, setStatus] = useState("");
@@ -44,6 +48,7 @@ export default function JarvisAssistant() {
   const recognitionRef = useRef<Recognition | null>(null);
   const phaseRef = useRef<Phase>("standby");
   const enabledRef = useRef(wakeEnabled);
+  const chatVoiceActiveRef = useRef(chatVoiceActive);
   const activeRef = useRef(false);
   const requestRef = useRef<AbortController | null>(null);
   const sessionRef = useRef(0);
@@ -70,7 +75,11 @@ export default function JarvisAssistant() {
     const enabled = getJarvisWakeWordEnabled();
     enabledRef.current = enabled;
     setWakeEnabled(enabled);
+    setLauncherEnabled(getJarvisFloatingLauncherEnabled());
   }), []);
+
+  useEffect(() => subscribeToJarvisChatVoiceSession(setChatVoiceActive), []);
+  chatVoiceActiveRef.current = chatVoiceActive;
 
   useEffect(() => {
     api<{ defaultModel: string }>("/settings")
@@ -184,7 +193,7 @@ export default function JarvisAssistant() {
           currentSpeechRef.current = "";
           bargeRecognitionRef.current?.stop();
           bargeRecognitionRef.current = null;
-          if (enabledRef.current && document.visibilityState === "visible") {
+          if (enabledRef.current && !chatVoiceActiveRef.current && document.visibilityState === "visible") {
             setAssistantPhase("standby", "Say “Hey Jarvis” when you need me.");
             window.setTimeout(() => wakeListenerRef.current(), 350);
           } else setAssistantPhase("standby", "Voice session complete.");
@@ -201,7 +210,7 @@ export default function JarvisAssistant() {
         setAssistantPhase("standby", "Your browser doesn't support spoken replies. The answer is shown above.");
         activeRef.current = false;
         pendingRequestRef.current = false;
-        if (enabledRef.current && document.visibilityState === "visible") {
+        if (enabledRef.current && !chatVoiceActiveRef.current && document.visibilityState === "visible") {
           window.setTimeout(() => wakeListenerRef.current(), 350);
         }
         return;
@@ -328,7 +337,7 @@ export default function JarvisAssistant() {
       activeRef.current = false;
       pendingRequestRef.current = false;
       setAssistantPhase("error", detail);
-      if (enabledRef.current && document.visibilityState === "visible") {
+      if (enabledRef.current && !chatVoiceActiveRef.current && document.visibilityState === "visible") {
         window.setTimeout(() => wakeListenerRef.current(), 350);
       }
     } finally {
@@ -434,7 +443,7 @@ export default function JarvisAssistant() {
     };
     recognition.onend = () => {
       if (recognitionRef.current === recognition) recognitionRef.current = null;
-      if (kind === "wake" && enabledRef.current && document.visibilityState === "visible" && !activeRef.current) {
+      if (kind === "wake" && enabledRef.current && !chatVoiceActiveRef.current && document.visibilityState === "visible" && !activeRef.current) {
         window.setTimeout(() => listen("wake"), 500);
       }
       if (kind === "command" && activeRef.current && !pendingRequestRef.current) {
@@ -459,7 +468,7 @@ export default function JarvisAssistant() {
         if (phaseRef.current === "standby") setStatus("Paused while this tab is hidden.");
         return;
       }
-      if (enabledRef.current && !activeRef.current) wakeListenerRef.current();
+      if (enabledRef.current && !chatVoiceActiveRef.current && !activeRef.current) wakeListenerRef.current();
     };
     document.addEventListener("visibilitychange", updateListening);
     updateListening();
@@ -467,7 +476,7 @@ export default function JarvisAssistant() {
       document.removeEventListener("visibilitychange", updateListening);
       stopRecognition();
     };
-  }, [stopRecognition, wakeEnabled]);
+  }, [chatVoiceActive, stopRecognition, wakeEnabled]);
 
   useEffect(() => () => {
     sessionRef.current += 1;
@@ -490,8 +499,8 @@ export default function JarvisAssistant() {
     responseDoneRef.current = false;
     window.speechSynthesis?.cancel();
     setOpen(false);
-    setAssistantPhase("standby", wakeEnabled ? "Say “Hey Jarvis” when you need me." : "");
-    if (wakeEnabled && document.visibilityState === "visible") {
+    setAssistantPhase("standby", wakeEnabled && !chatVoiceActiveRef.current ? "Say “Hey Jarvis” when you need me." : "");
+    if (wakeEnabled && !chatVoiceActiveRef.current && document.visibilityState === "visible") {
       window.setTimeout(() => wakeListenerRef.current(), 350);
     }
   };
@@ -511,11 +520,11 @@ export default function JarvisAssistant() {
   };
 
   return <>
-    <button type="button" className={`jarvis-launcher ${wakeEnabled ? "wake-enabled" : ""} ${phase}`} aria-label={open ? "Close Jarvis assistant" : "Talk with Jarvis"} title={wakeEnabled ? "Jarvis is on standby — say “Hey Jarvis”" : "Talk with Jarvis"} onClick={openForVoice}>
+    {launcherEnabled && <button type="button" className={`jarvis-launcher ${location.pathname === "/chat" ? "chat-route" : ""} ${wakeEnabled ? "wake-enabled" : ""} ${phase}`} aria-label={open ? "Close Jarvis assistant" : "Talk with Jarvis"} title={wakeEnabled ? "Jarvis is on standby — say “Hey Jarvis”" : "Talk with Jarvis"} onClick={openForVoice}>
       <span className="jarvis-launcher-icon"><AudioLines size={20}/></span>
       <span className="jarvis-launcher-copy"><b>Jarvis</b><small>{wakeEnabled ? "Wake word on" : "Talk"}</small></span>
       {wakeEnabled && <i className="jarvis-live-dot"/>}
-    </button>
+    </button>}
     {open && <div className="jarvis-overlay" role="dialog" aria-modal="true" aria-labelledby="jarvis-title">
       <button className="jarvis-backdrop" type="button" aria-label="Close Jarvis" onClick={closeAssistant}/>
       <section className={`jarvis-dialog ${phase}`} onKeyDown={(event) => { if (event.key === "Escape") closeAssistant(); }}>

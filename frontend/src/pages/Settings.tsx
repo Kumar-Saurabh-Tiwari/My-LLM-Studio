@@ -2,7 +2,7 @@ import { useEffect, useState } from "react";
 import { ArrowUpRight, Check, Cpu, FolderOpen, Mic, Sparkles } from "lucide-react";
 import { Link } from "react-router-dom";
 import { api } from "../api";
-import { getJarvisWakeWordEnabled, setJarvisWakeWordEnabled } from "../jarvisSettings";
+import { getJarvisFloatingLauncherEnabled, getJarvisWakeWordEnabled, setJarvisFloatingLauncherEnabled, setJarvisWakeWordEnabled } from "../jarvisSettings";
 
 type ModelProfile = {
   name: string;
@@ -34,6 +34,7 @@ export default function Settings() {
   const [selected, setSelected] = useState("");
   const [status, setStatus] = useState("");
   const [wakeWordEnabled, setWakeWordEnabled] = useState(getJarvisWakeWordEnabled);
+  const [launcherVisible, setLauncherVisible] = useState(getJarvisFloatingLauncherEnabled);
 
   useEffect(() => {
     let firstLoad = true;
@@ -63,16 +64,27 @@ export default function Settings() {
       <article className="card jarvis-settings-card">
         <div className="setting-icon jarvis-setting-icon"><Sparkles /></div>
         <div className="jarvis-setting-copy"><h2>Always-on Jarvis</h2><p className="muted">Say “Hey Jarvis” from any page in LocalAI Studio to start a voice request.</p></div>
-        <label className="jarvis-setting-toggle">
-          <input type="checkbox" checked={wakeWordEnabled} onChange={(event) => {
-            const enabled = event.target.checked;
-            setWakeWordEnabled(enabled);
-            setJarvisWakeWordEnabled(enabled);
-          }}/>
-          <span className="jarvis-toggle-track"><i/></span>
-          <b>{wakeWordEnabled ? "Enabled" : "Disabled"}</b>
-        </label>
-        <p className="jarvis-setting-note"><Mic size={14}/><span>When enabled, the browser listens for the wake phrase only while this app is open and visible. Recognition may send audio to your browser's speech service. The floating Jarvis button is available when wake-word mode is off.</span></p>
+        <div className="jarvis-setting-controls">
+          <label className="jarvis-setting-toggle">
+            <input type="checkbox" checked={wakeWordEnabled} onChange={(event) => {
+              const enabled = event.target.checked;
+              setWakeWordEnabled(enabled);
+              setJarvisWakeWordEnabled(enabled);
+            }}/>
+            <span className="jarvis-toggle-track"><i/></span>
+            <b>Always listen</b>
+          </label>
+          <label className="jarvis-setting-toggle">
+            <input type="checkbox" checked={launcherVisible} onChange={(event) => {
+              const visible = event.target.checked;
+              setLauncherVisible(visible);
+              setJarvisFloatingLauncherEnabled(visible);
+            }}/>
+            <span className="jarvis-toggle-track"><i/></span>
+            <b>Show floating button</b>
+          </label>
+        </div>
+        <p className="jarvis-setting-note"><Mic size={14}/><span>Wake-word listening runs only while this app is open and visible, and pauses while Chat's voice mode is active. Browser recognition may send audio to its speech service. Chat has its own voice controls; the separate floating button can be hidden here.</span></p>
       </article>
       <article className="card settings-model">
         <div className="setting-icon"><Cpu /></div>
