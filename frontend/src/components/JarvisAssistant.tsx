@@ -3,7 +3,7 @@ import { AudioLines, Bot, Globe2, MicOff, X } from "lucide-react";
 import { useLocation } from "react-router-dom";
 import { api } from "../api";
 import { getJarvisFloatingLauncherEnabled, getJarvisWakeWordEnabled, subscribeToJarvisChatVoiceSession, subscribeToJarvisWakeWordSetting } from "../jarvisSettings";
-import { cleanSpeechText, preferredSpeechVoice, splitSpeechChunks } from "../voice";
+import { cleanSpeechText, isSpeechEcho, isVoiceStopCommand, preferredSpeechVoice, splitSpeechChunks } from "../voice";
 
 type Phase = "standby" | "listening" | "thinking" | "speaking" | "error";
 type RecognitionResultEvent = {
@@ -61,7 +61,10 @@ export default function JarvisAssistant() {
   const commandDraftRef = useRef("");
   const bargeRecognitionRef = useRef<Recognition | null>(null);
   const bargeTimerRef = useRef<number | null>(null);
-  const currentSpeechRef = useRef("");
+  const bargeDraftRef = useRef("");
+  const bargePausedRef = useRef(false);
+  const spokenResponseRef = useRef("");
+  const lastSpeechAtRef = useRef(0);
   const wakeListenerRef = useRef<() => void>(() => {});
   const commandListenerRef = useRef<() => void>(() => {});
   const interruptRef = useRef<(prompt: string, stopOnly: boolean) => void>(() => {});
@@ -97,6 +100,9 @@ export default function JarvisAssistant() {
     commandDraftRef.current = "";
     if (bargeTimerRef.current != null) window.clearTimeout(bargeTimerRef.current);
     bargeTimerRef.current = null;
+    bargeDraftRef.current = "";
+    if (bargePausedRef.current) window.speechSynthesis?.resume();
+    bargePausedRef.current = false;
   }, []);
 
   const askJarvis = useCallback(async (prompt: string) => {
@@ -105,6 +111,9 @@ export default function JarvisAssistant() {
     pendingRequestRef.current = true;
     activeRef.current = true;
     const session = ++sessionRef.current;
+    bargePausedRef.current = false;
+    spokenResponseRef.current = "";
+    lastSpeechAtRef.current = 0;
     setOpen(true);
     setTranscript(question);
     setAnswer("");
@@ -133,37 +142,46 @@ export default function JarvisAssistant() {
       recognition.onresult = (event) => {
         let phrase = "";
         let confidence = 0;
-        for (let index = event.resultIndex; index < event.results.length; index += 1) {
-          phrase += `${event.results[index][0].transcript} `;
-          confidence = Math.max(confidence, event.results[index][0].confidence || 0);
+        let hasInterim = false;
+        for (let index = 0; index < event.results.length; index += 1) {
+          const result = event.results[index];
+          phrase += `${result[0].transcript} `;
+          confidence = Math.max(confidence, result[0].confidence || 0);
+          if (!result.isFinal) hasInterim = true;
         }
         phrase = phrase.trim();
         if (!phrase || (confidence > 0 && confidence < 0.45)) return;
-        const stopCommand = /^(?:(?:hey\s+)?jarvis[,]?\s*)?(?:please\s+)?(stop(?: talking| please| it| now)?|be quiet|quiet|shut up|cancel|pause|hold on|wait|never mind|that's enough)\b[,.!\s]*(.*)$/i.exec(phrase);
-        if (stopCommand) {
+        const speechJustEnded = Date.now() - lastSpeechAtRef.current < 5000;
+        if (!isVoiceStopCommand(phrase) && spokenResponseRef.current && (speakingRef.current || speechJustEnded)
+          && isSpeechEcho(phrase, spokenResponseRef.current)) {
           if (bargeTimerRef.current != null) window.clearTimeout(bargeTimerRef.current);
           bargeTimerRef.current = null;
-          recognition.stop();
-          const followUp = stopCommand[2].trim();
-          interruptRef.current(followUp || stopCommand[1], !followUp);
+          bargeDraftRef.current = "";
+          if (bargePausedRef.current) {
+            bargePausedRef.current = false;
+            window.speechSynthesis.resume();
+            setAssistantPhase(speakingRef.current ? "speaking" : "thinking", speakingRef.current ? "Jarvis is speaking..." : "Jarvis is thinking...");
+          }
           return;
         }
-        const words = phrase.toLowerCase().match(/[a-z0-9']+/g) || [];
-        const spokenWords = currentSpeechRef.current.toLowerCase().match(/[a-z0-9']+/g) || [];
-        const spokenSet = new Set(spokenWords);
-        const overlap = words.filter((word) => spokenSet.has(word)).length;
-        const looksLikePlaybackEcho = words.length >= 3 && overlap / words.length >= 0.72 && overlap / Math.max(spokenWords.length, 1) >= 0.45;
-        if (looksLikePlaybackEcho) return;
-        if (words.length <= 2 && words.length > 0) {
-          const matchesSpeech = spokenWords.some((_, index) => words.every((word, wordIndex) => spokenWords[index + wordIndex] === word));
-          if (matchesSpeech) return;
+        bargeDraftRef.current = phrase;
+        if (speakingRef.current && !bargePausedRef.current) {
+          bargePausedRef.current = true;
+          window.speechSynthesis.pause();
+          setAssistantPhase("listening", "Listening—finish your request.");
         }
         if (bargeTimerRef.current != null) window.clearTimeout(bargeTimerRef.current);
         bargeTimerRef.current = window.setTimeout(() => {
           bargeTimerRef.current = null;
+          const command = bargeDraftRef.current.trim();
+          if (!command) return;
+          const stopCommand = /^(?:(?:hey\s+)?jarvis[,]?\s*)?(?:please\s+)?(stop(?: talking| please| it| now)?|be quiet|quiet|shut up|cancel|pause|hold on|wait|never mind|that's enough)\b[,.!\s]*(.*)$/i.exec(command);
           recognition.stop();
-          interruptRef.current(phrase, false);
-        }, 360);
+          if (stopCommand) {
+            const followUp = stopCommand[2].trim();
+            interruptRef.current(followUp || stopCommand[1], !followUp);
+          } else interruptRef.current(command, false);
+        }, hasInterim ? 2000 : 1200);
       };
       recognition.onerror = (event) => {
         if (bargeRecognitionRef.current !== recognition) return;
@@ -190,7 +208,6 @@ export default function JarvisAssistant() {
         if (responseDoneRef.current) {
           activeRef.current = false;
           pendingRequestRef.current = false;
-          currentSpeechRef.current = "";
           bargeRecognitionRef.current?.stop();
           bargeRecognitionRef.current = null;
           if (enabledRef.current && !chatVoiceActiveRef.current && document.visibilityState === "visible") {
@@ -198,7 +215,6 @@ export default function JarvisAssistant() {
             window.setTimeout(() => wakeListenerRef.current(), 350);
           } else setAssistantPhase("standby", "Voice session complete.");
         } else {
-          currentSpeechRef.current = "";
           setAssistantPhase("thinking", "Jarvis is thinking...");
         }
         return;
@@ -217,8 +233,9 @@ export default function JarvisAssistant() {
       }
       speakingRef.current = true;
       setAssistantPhase("speaking", "Jarvis is speaking...");
-      const utterance = new SpeechSynthesisUtterance(cleanSpeechText(next));
-      currentSpeechRef.current = cleanSpeechText(next);
+      const speechText = cleanSpeechText(next);
+      spokenResponseRef.current = `${spokenResponseRef.current} ${speechText}`.trim();
+      const utterance = new SpeechSynthesisUtterance(speechText);
       const voice = preferredSpeechVoice();
       if (voice) utterance.voice = voice;
       utterance.rate = 0.98;
@@ -226,10 +243,12 @@ export default function JarvisAssistant() {
       listenForInterruption();
       utterance.onend = () => {
         speakingRef.current = false;
+        lastSpeechAtRef.current = Date.now();
         speakNext();
       };
       utterance.onerror = () => {
         speakingRef.current = false;
+        lastSpeechAtRef.current = Date.now();
         speakNext();
       };
       window.speechSynthesis.speak(utterance);
@@ -351,19 +370,21 @@ export default function JarvisAssistant() {
     pendingRequestRef.current = false;
     responseDoneRef.current = false;
     speakingRef.current = false;
-    currentSpeechRef.current = "";
+    bargePausedRef.current = false;
     speechQueueRef.current = [];
     speechBufferRef.current = "";
     bargeRecognitionRef.current?.stop();
     bargeRecognitionRef.current = null;
     if (bargeTimerRef.current != null) window.clearTimeout(bargeTimerRef.current);
     bargeTimerRef.current = null;
+    bargeDraftRef.current = "";
     window.speechSynthesis.cancel();
     activeRef.current = true;
     setOpen(true);
     if (stopOnly) {
       setAnswer("");
       setTranscript("");
+      commandDraftRef.current = "";
       setAssistantPhase("listening", "Stopped. I'm listening—what do you need?");
       window.setTimeout(() => commandListenerRef.current(), 180);
     } else {
@@ -371,7 +392,7 @@ export default function JarvisAssistant() {
     }
   };
 
-  const listen = useCallback((kind: "wake" | "command") => {
+  const listen = useCallback((kind: "wake" | "command", initialDraft = "") => {
     if (recognitionRef.current || bargeRecognitionRef.current || document.visibilityState !== "visible") return;
     const speechWindow = window as Window & {
       SpeechRecognition?: RecognitionConstructor;
@@ -384,53 +405,52 @@ export default function JarvisAssistant() {
     }
     const recognition = new RecognitionAPI();
     recognition.lang = navigator.language || "en-US";
-    recognition.continuous = kind === "wake";
+    recognition.continuous = true;
     recognition.interimResults = true;
     recognition.maxAlternatives = 1;
     recognitionRef.current = recognition;
+    if (!initialDraft.trim()) commandDraftRef.current = "";
+    const scheduleCommand = (draft: string, hasInterim: boolean) => {
+      const command = draft.trim();
+      if (!command) return;
+      commandDraftRef.current = command;
+      setTranscript(command);
+      if (commandTimerRef.current != null) window.clearTimeout(commandTimerRef.current);
+      commandTimerRef.current = window.setTimeout(() => {
+        commandTimerRef.current = null;
+        const completeCommand = commandDraftRef.current.trim();
+        if (!completeCommand || !activeRef.current) return;
+        recognition.stop();
+        if (recognitionRef.current === recognition) recognitionRef.current = null;
+        void askJarvis(completeCommand);
+      }, hasInterim ? 2000 : 1200);
+    };
+    if (kind === "command" && initialDraft.trim()) scheduleCommand(initialDraft, false);
     recognition.onresult = (event) => {
       let finalText = "";
       let interimText = "";
       for (let index = 0; index < event.results.length; index += 1) {
         const result = event.results[index];
-        if (result.isFinal) finalText += result[0].transcript;
-        else interimText += result[0].transcript;
+        if (result.isFinal) finalText += `${result[0].transcript} `;
+        else interimText += `${result[0].transcript} `;
       }
       if (kind === "wake") {
         const phrase = `${finalText} ${interimText}`.trim();
-        if (!/\bhey\s+jarvis\b/i.test(phrase)) return;
-        activeRef.current = true;
-        setOpen(true);
-        setAssistantPhase("listening", "I'm listening...");
-        recognition.stop();
-        recognitionRef.current = null;
-        const finalWake = /\bhey\s+jarvis\b/i.exec(finalText);
-        const command = finalWake ? finalText.slice(finalWake.index + finalWake[0].length).trim() : "";
-        if (command) void askJarvis(command);
-        else window.setTimeout(() => listen("command"), 250);
+        const finalizedWake = /\bhey\s+jarvis\b/i.test(finalText);
+        if (!activeRef.current && !finalizedWake) return;
+        const wake = /\bhey\s+jarvis\b/i.exec(phrase);
+        if (!wake) return;
+        if (!activeRef.current) {
+          activeRef.current = true;
+          setOpen(true);
+          setAssistantPhase("listening", "I'm listening—finish your request.");
+          setTranscript("");
+        }
+        scheduleCommand(phrase.slice(wake.index + wake[0].length), Boolean(interimText.trim()));
         return;
       }
       const draft = `${finalText} ${interimText}`.trim();
-      if (!draft) return;
-      commandDraftRef.current = draft;
-      setTranscript(draft);
-      if (!interimText.trim()) {
-        if (commandTimerRef.current != null) window.clearTimeout(commandTimerRef.current);
-        commandTimerRef.current = null;
-        recognition.stop();
-        recognitionRef.current = null;
-        void askJarvis(draft);
-        return;
-      }
-      if (commandTimerRef.current != null) window.clearTimeout(commandTimerRef.current);
-      commandTimerRef.current = window.setTimeout(() => {
-        commandTimerRef.current = null;
-        const command = commandDraftRef.current.trim();
-        if (!command || !activeRef.current) return;
-        recognition.stop();
-        recognitionRef.current = null;
-        void askJarvis(command);
-      }, 450);
+      scheduleCommand(`${initialDraft} ${draft}`, Boolean(interimText.trim()));
     };
     recognition.onerror = (event) => {
       if (recognitionRef.current !== recognition) return;
@@ -446,7 +466,10 @@ export default function JarvisAssistant() {
       if (kind === "wake" && enabledRef.current && !chatVoiceActiveRef.current && document.visibilityState === "visible" && !activeRef.current) {
         window.setTimeout(() => listen("wake"), 500);
       }
-      if (kind === "command" && activeRef.current && !pendingRequestRef.current) {
+      if (kind === "wake" && activeRef.current && !pendingRequestRef.current && !commandTimerRef.current) {
+        window.setTimeout(() => listen("command", commandDraftRef.current), 350);
+      }
+      if (kind === "command" && activeRef.current && !pendingRequestRef.current && !commandTimerRef.current) {
         window.setTimeout(() => listen("command"), 350);
       }
     };

@@ -3,7 +3,7 @@ import ReactMarkdown from "react-markdown";
 import { ArrowUp, Bot, Check, Copy, Globe2, MessageSquarePlus, Mic, Pencil, RotateCcw, Square, Trash2 } from "lucide-react";
 import { api } from "../api";
 import { setJarvisChatVoiceSession } from "../jarvisSettings";
-import { cleanSpeechText, isVoiceStopCommand, preferredSpeechVoice, splitSpeechChunks } from "../voice";
+import { cleanSpeechText, isSpeechEcho, isVoiceStopCommand, preferredSpeechVoice, splitSpeechChunks } from "../voice";
 
 type Model = { name: string };
 type Message = { role: "user" | "assistant"; content: string };
@@ -73,14 +73,18 @@ export default function Chat() {
   const recognitionRef = useRef<SpeechRecognitionLike | null>(null);
   const voiceTurnPendingRef = useRef(false);
   const voiceSessionRef = useRef(0);
+  const voiceCommandTimerRef = useRef<number | null>(null);
+  const voiceCommandDraftRef = useRef("");
   const webSearchRef = useRef(webSearch);
   const sendMessageRef = useRef<(text: string, searchWeb?: boolean, onStreamText?: (chunk: string) => void) => Promise<string | null>>(async () => null);
   const voiceSpeechQueueRef = useRef<string[]>([]);
   const voiceSpeechBufferRef = useRef("");
   const voiceSpeakingRef = useRef(false);
+  const voiceInputPausedRef = useRef(false);
   const voiceResponseDoneRef = useRef(false);
   const voiceRequestRef = useRef<Promise<string | null> | null>(null);
-  const voiceSpeechTextRef = useRef("");
+  const voiceSpokenTextRef = useRef("");
+  const voiceLastSpeechAtRef = useRef(0);
   const startRecognitionRef = useRef<() => void>(() => {});
   const runVoiceTurnRef = useRef<(phrase: string) => void>(() => {});
   webSearchRef.current = webSearch;
@@ -111,6 +115,7 @@ export default function Chat() {
   }, [input]);
   useEffect(() => () => {
     voiceModeRef.current = "idle";
+    if (voiceCommandTimerRef.current != null) window.clearTimeout(voiceCommandTimerRef.current);
     recognitionRef.current?.stop();
     window.speechSynthesis?.cancel();
     setJarvisChatVoiceSession(false);
@@ -227,8 +232,10 @@ export default function Chat() {
     voiceSpeechQueueRef.current = [];
     voiceSpeechBufferRef.current = "";
     voiceSpeakingRef.current = false;
+    voiceInputPausedRef.current = false;
     voiceResponseDoneRef.current = false;
-    voiceSpeechTextRef.current = "";
+    voiceSpokenTextRef.current = "";
+    voiceLastSpeechAtRef.current = 0;
     setVoicePhase("thinking");
     setVoiceStatus("Jarvis is thinking...");
     const speakNext = () => {
@@ -236,7 +243,7 @@ export default function Chat() {
       const next = voiceSpeechQueueRef.current.shift();
       if (!next) {
         voiceSpeakingRef.current = false;
-        voiceSpeechTextRef.current = "";
+        voiceInputPausedRef.current = false;
         voiceTurnPendingRef.current = !voiceResponseDoneRef.current;
         setVoicePhase(voiceResponseDoneRef.current ? "listening" : "thinking");
         setVoiceStatus(voiceResponseDoneRef.current ? "Listening..." : "Jarvis is thinking...");
@@ -244,7 +251,7 @@ export default function Chat() {
         return;
       }
       voiceSpeakingRef.current = true;
-      voiceSpeechTextRef.current = next;
+      voiceSpokenTextRef.current = `${voiceSpokenTextRef.current} ${next}`.trim();
       setVoicePhase("speaking");
       setVoiceStatus("Jarvis is speaking. You can interrupt me.");
       const utterance = new SpeechSynthesisUtterance(next);
@@ -254,10 +261,12 @@ export default function Chat() {
       utterance.pitch = 0.9;
       utterance.onend = () => {
         voiceSpeakingRef.current = false;
+        voiceLastSpeechAtRef.current = Date.now();
         speakNext();
       };
       utterance.onerror = () => {
         voiceSpeakingRef.current = false;
+        voiceLastSpeechAtRef.current = Date.now();
         speakNext();
       };
       window.speechSynthesis.speak(utterance);
@@ -297,9 +306,14 @@ export default function Chat() {
     voiceSpeechQueueRef.current = [];
     voiceSpeechBufferRef.current = "";
     voiceSpeakingRef.current = false;
+    voiceInputPausedRef.current = false;
     voiceResponseDoneRef.current = false;
-    voiceSpeechTextRef.current = "";
+    voiceSpokenTextRef.current = "";
+    voiceLastSpeechAtRef.current = 0;
     voiceRequestRef.current = null;
+    if (voiceCommandTimerRef.current != null) window.clearTimeout(voiceCommandTimerRef.current);
+    voiceCommandTimerRef.current = null;
+    voiceCommandDraftRef.current = "";
     setVoiceMode("idle");
     setVoicePhase("idle");
     setVoiceStatus("");
@@ -329,65 +343,78 @@ export default function Chat() {
     const recognition = new Recognition();
     recognition.lang = navigator.language || "en-US";
     recognition.continuous = voiceModeRef.current !== "idle";
-    recognition.interimResults = false;
-    recognition.onresult = (event) => {
-      let transcript = "";
-      let updatedTranscript = "";
-      for (let index = 0; index < event.results.length; index += 1) {
-        if (event.results[index].isFinal) {
-          transcript += `${event.results[index][0].transcript} `;
-          if (index >= event.resultIndex) updatedTranscript += `${event.results[index][0].transcript} `;
-        } else if (index >= event.resultIndex) {
-          updatedTranscript += `${event.results[index][0].transcript} `;
-        }
+    recognition.interimResults = voiceModeRef.current === "conversation";
+    const submitConversationPhrase = (phrase: string) => {
+      if (voiceModeRef.current !== "conversation") return;
+      const stopRequest = isVoiceStopCommand(phrase);
+      const interrupted = voiceTurnPendingRef.current;
+      recognition.stop();
+      if (recognitionRef.current === recognition) recognitionRef.current = null;
+      const oldRequest = interrupted ? voiceRequestRef.current : null;
+      let session = voiceSessionRef.current;
+      if (interrupted) {
+        session = ++voiceSessionRef.current;
+        abortRef.current?.abort();
       }
-      const phrase = (voiceSpeakingRef.current ? updatedTranscript : transcript).trim();
+      window.speechSynthesis.cancel();
+      voiceSpeechQueueRef.current = [];
+      voiceSpeechBufferRef.current = "";
+      voiceSpeakingRef.current = false;
+      voiceInputPausedRef.current = false;
+      voiceResponseDoneRef.current = false;
+      voiceTurnPendingRef.current = false;
+      voiceCommandDraftRef.current = "";
+      setVoicePhase("listening");
+      setVoiceStatus(stopRequest ? "Stopped. I'm listening—what do you need?" : "I heard you. One moment...");
+      const continueAfterStop = () => {
+        if (session !== voiceSessionRef.current || voiceModeRef.current !== "conversation") return;
+        if (stopRequest) startRecognitionRef.current();
+        else runVoiceTurnRef.current(phrase);
+      };
+      if (oldRequest) void oldRequest.then(() => window.setTimeout(continueAfterStop, 100), () => window.setTimeout(continueAfterStop, 100));
+      else window.setTimeout(continueAfterStop, 100);
+    };
+    recognition.onresult = (event) => {
+      let phrase = "";
+      let hasInterim = false;
+      const firstResult = voiceModeRef.current === "conversation" ? 0 : event.resultIndex;
+      for (let index = firstResult; index < event.results.length; index += 1) {
+        phrase += `${event.results[index][0].transcript} `;
+        if (!event.results[index].isFinal) hasInterim = true;
+      }
+      phrase = phrase.trim();
       if (!phrase) return;
       if (voiceModeRef.current === "dictation") {
         setInput((current) => [current.trimEnd(), phrase].filter(Boolean).join(" "));
-      } else if (voiceModeRef.current === "conversation" && voiceTurnPendingRef.current) {
+      } else if (voiceModeRef.current === "conversation") {
+        const speechJustEnded = Date.now() - voiceLastSpeechAtRef.current < 5000;
         const stopRequest = isVoiceStopCommand(phrase);
-        if (voiceSpeakingRef.current || stopRequest) {
-          if (voiceSpeakingRef.current && !stopRequest) {
-            const heard = phrase.toLowerCase().match(/[a-z0-9']+/g) || [];
-            const spoken = voiceSpeechTextRef.current.toLowerCase().match(/[a-z0-9']+/g) || [];
-            const spokenSet = new Set(spoken);
-            const overlap = heard.filter((word) => spokenSet.has(word)).length;
-            const echo = (heard.length >= 3 && overlap / heard.length >= 0.72 && overlap / Math.max(spoken.length, 1) >= 0.45)
-              || (heard.length <= 2 && heard.length > 0 && spoken.some((_, index) => heard.every((word, wordIndex) => spoken[index + wordIndex] === word)));
-            if (echo) return;
+        const speechEcho = !stopRequest && voiceSpokenTextRef.current && (voiceSpeakingRef.current || speechJustEnded)
+          && isSpeechEcho(phrase, voiceSpokenTextRef.current);
+        if (speechEcho) {
+          if (voiceCommandTimerRef.current != null) window.clearTimeout(voiceCommandTimerRef.current);
+          voiceCommandTimerRef.current = null;
+          voiceCommandDraftRef.current = "";
+          if (voiceInputPausedRef.current) {
+            voiceInputPausedRef.current = false;
+            window.speechSynthesis.resume();
+            setVoicePhase("speaking");
+            setVoiceStatus("Jarvis is speaking. You can interrupt me.");
           }
-          recognition.stop();
-          recognitionRef.current = null;
-          const oldRequest = voiceRequestRef.current;
-          const session = ++voiceSessionRef.current;
-          abortRef.current?.abort();
-          window.speechSynthesis.cancel();
-          voiceSpeechQueueRef.current = [];
-          voiceSpeechBufferRef.current = "";
-          voiceSpeakingRef.current = false;
-          voiceSpeechTextRef.current = "";
-          voiceResponseDoneRef.current = false;
-          voiceTurnPendingRef.current = false;
-          setVoicePhase("listening");
-          setVoiceStatus(stopRequest ? "Stopped. I'm listening—what do you need?" : "I heard you. One moment...");
-          const continueAfterStop = () => {
-            if (session !== voiceSessionRef.current || voiceModeRef.current !== "conversation") return;
-            if (stopRequest) startRecognitionRef.current();
-            else runVoiceTurnRef.current(phrase);
-          };
-          if (oldRequest) void oldRequest.then(() => window.setTimeout(continueAfterStop, 100), () => window.setTimeout(continueAfterStop, 100));
-          else window.setTimeout(continueAfterStop, 100);
           return;
         }
-        recognition.stop();
-        recognitionRef.current = null;
-        voiceTurnPendingRef.current = false;
-        runVoiceTurnRef.current(phrase);
-      } else if (voiceModeRef.current === "conversation") {
-        recognition.stop();
-        recognitionRef.current = null;
-        runVoiceTurnRef.current(phrase);
+        voiceCommandDraftRef.current = phrase;
+        if (voiceSpeakingRef.current && !voiceInputPausedRef.current) {
+          voiceInputPausedRef.current = true;
+          window.speechSynthesis.pause();
+          setVoicePhase("listening");
+          setVoiceStatus("Listening—finish your request.");
+        }
+        if (voiceCommandTimerRef.current != null) window.clearTimeout(voiceCommandTimerRef.current);
+        voiceCommandTimerRef.current = window.setTimeout(() => {
+          voiceCommandTimerRef.current = null;
+          if (voiceModeRef.current === "conversation") submitConversationPhrase(voiceCommandDraftRef.current.trim());
+        }, hasInterim ? 2000 : 1200);
       }
     };
     recognition.onerror = (event) => {
@@ -411,7 +438,7 @@ export default function Chat() {
       recognitionRef.current = null;
       if (voiceModeRef.current === "dictation" || voiceModeRef.current === "conversation") {
         window.setTimeout(() => {
-          if ((voiceModeRef.current === "dictation" || voiceModeRef.current === "conversation") && !recognitionRef.current) startRecognition();
+          if ((voiceModeRef.current === "dictation" || voiceModeRef.current === "conversation") && !recognitionRef.current && !voiceCommandTimerRef.current) startRecognition();
         }, 250);
       }
     };

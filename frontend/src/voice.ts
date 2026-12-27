@@ -31,6 +31,27 @@ export function cleanSpeechText(text: string) {
     .trim();
 }
 
+export function isSpeechEcho(heardText: string, spokenText: string) {
+  const heard = heardText.toLowerCase().match(/[a-z0-9']+/g) || [];
+  const spoken = spokenText.toLowerCase().match(/[a-z0-9']+/g) || [];
+  if (!heard.length || !spoken.length) return false;
+  for (let start = 0; start < spoken.length; start += 1) {
+    let heardIndex = 0;
+    let matches = 0;
+    let lastMatchedIndex = -1;
+    for (let index = start; index < spoken.length && index < start + heard.length + 2 && heardIndex < heard.length; index += 1) {
+      if (heard[heardIndex] === spoken[index]) {
+        matches += 1;
+        lastMatchedIndex = heardIndex;
+        heardIndex += 1;
+      }
+    }
+    const trailingWords = heard.length - lastMatchedIndex - 1;
+    if (matches / heard.length >= (heard.length >= 3 ? 0.66 : 1) && trailingWords <= 1) return true;
+  }
+  return false;
+}
+
 export function preferredSpeechVoice() {
   const voices = window.speechSynthesis.getVoices();
   const language = navigator.language.toLowerCase().split("-")[0];
