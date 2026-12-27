@@ -10,6 +10,7 @@ import Settings from "./pages/Settings";
 import PromptGenerator from "./pages/PromptGenerator";
 import Storage from "./pages/Storage";
 import GlobalHeader from "./components/GlobalHeader";
+import JarvisAssistant from "./components/JarvisAssistant";
 
 const links = [
   ["/", "Dashboard", LayoutDashboard],
@@ -55,6 +56,7 @@ export default function App() {
           <Route path="/agents" element={<Workspaces key="AI Agents" kind="AI Agents" />} />
           <Route path="/settings" element={<Settings />} />
         </Routes>
+        <JarvisAssistant />
       </main>
     </div>
   );

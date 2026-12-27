@@ -553,6 +553,66 @@ app.post("/api/chat", async (req, res, next) => {
   } catch (error) { next(error); }
 });
 
+app.post("/api/web-search", async (req, res, next) => {
+  const query = typeof req.body?.query === "string" ? req.body.query.trim() : "";
+  if (!query || query.length > 400) {
+    return res.status(400).json({ error: "Enter a search query of 1 to 400 characters." });
+  }
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 12000);
+  try {
+    const url = new URL("https://api.duckduckgo.com/");
+    url.searchParams.set("q", query);
+    url.searchParams.set("format", "json");
+    url.searchParams.set("no_html", "1");
+    url.searchParams.set("skip_disambig", "1");
+    const response = await fetch(url, { signal: controller.signal, headers: { Accept: "application/json" } });
+    if (!response.ok) {
+      return res.status(502).json({ error: `DuckDuckGo search failed with HTTP ${response.status}.` });
+    }
+    const data = await response.json();
+    const results = [];
+    const addTopics = (topics) => {
+      for (const topic of topics || []) {
+        if (results.length >= 6) return;
+        if (Array.isArray(topic.Topics)) addTopics(topic.Topics);
+        else if (typeof topic.Text === "string" && typeof topic.FirstURL === "string") {
+          try {
+            const resultUrl = new URL(topic.FirstURL);
+            if (["http:", "https:"].includes(resultUrl.protocol)) {
+              results.push({ text: topic.Text.slice(0, 500), url: resultUrl.href });
+            }
+          } catch { /* ignore malformed result links */ }
+        }
+      }
+    };
+    addTopics(data.Results);
+    addTopics(data.RelatedTopics);
+    let abstractUrl = "";
+    try {
+      const parsedAbstractUrl = new URL(data.AbstractURL);
+      if (["http:", "https:"].includes(parsedAbstractUrl.protocol)) abstractUrl = parsedAbstractUrl.href;
+    } catch { /* an abstract may not include a source link */ }
+    res.json({
+      query,
+      heading: typeof data.Heading === "string" ? data.Heading.slice(0, 200) : "",
+      answer: typeof data.Answer === "string" ? data.Answer.slice(0, 1000) : "",
+      abstract: typeof data.AbstractText === "string" ? data.AbstractText.slice(0, 2000) : "",
+      abstractSource: typeof data.AbstractSource === "string" ? data.AbstractSource.slice(0, 200) : "",
+      abstractUrl,
+      results,
+      searchUrl: `https://duckduckgo.com/?q=${encodeURIComponent(query)}`
+    });
+  } catch (error) {
+    if (controller.signal.aborted) return res.status(504).json({ error: "DuckDuckGo search timed out. Try again." });
+    error.status = 502;
+    error.message = `DuckDuckGo search is unavailable: ${error.message}`;
+    next(error);
+  } finally {
+    clearTimeout(timeout);
+  }
+});
+
 app.post("/api/analyze", async (req, res, next) => {
   try {
     const { text = "", instruction = "Analyze the following content.", model = runtimeDefaultModel } = req.body;
