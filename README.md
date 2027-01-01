@@ -140,7 +140,7 @@ npm run dev
 
 Open:
 
-- Frontend: `http://localhost:5173`
+- Frontend: `https://localhost:5173`
 - Backend API: `http://localhost:3001`
 - Ollama: `http://localhost:11434`
 
@@ -170,7 +170,7 @@ npm run dev
 The launcher detects the active LAN IPv4 address, ensures the Windows Firewall rules for ports 5173, 3001, and 11434, starts Ollama with `OLLAMA_HOST=0.0.0.0:11434`, and starts the frontend/backend listeners on all interfaces. If Windows requests administrator approval for firewall setup, approve it once. The launcher prints the mobile URL in the terminal, for example:
 
 ```text
-http://192.168.1.20:5173
+https://192.168.1.20:5173
 ```
 
 Open that URL on another computer or phone on the same Wi-Fi/network. The frontend proxies `/api` to the backend on the host PC, so mobile clients do not need to enter port 3001. Keep devices on the same network and disable router/client isolation if enabled.

@@ -116,7 +116,7 @@ export default function Settings() {
       <p className="estimate-note">Response generation speed mostly depends on the model and the host PC's CPU, GPU, and memory. Your network quality also matters: Wi-Fi signal, congestion, and LAN speed can affect response delay and how smoothly generated text streams to other devices.</p>
       <ol>
         <li>On the NVIDIA PC, start the app from the project folder with <code>npm run dev</code>. This starts the frontend and backend and configures Ollama for LAN use.</li>
-        <li>Find the PC's local IP address with <code>ipconfig</code>, then open <code>http://&lt;PC-IP&gt;:5173</code> on devices connected to the same Wi-Fi/network. Allow the app through Windows Firewall on a private network if prompted.</li>
+        <li>Find the PC's local IP address with <code>ipconfig</code>, then open <code>https://&lt;PC-IP&gt;:5173</code> on devices connected to the same Wi-Fi/network. Allow the app through Windows Firewall on a private network if prompted.</li>
       </ol>
       <p className="estimate-note">Keep Ollama on this PC at <code>http://localhost:11434</code>; the app's backend talks to it locally, so other devices do not need direct access to Ollama. If Vite reports <code>ECONNREFUSED 127.0.0.1:3001</code>, the backend is not running—start the app with <code>npm run dev</code> from the project folder, not the frontend alone. Keep access limited to your trusted local network and do not expose ports directly to the internet.</p>
       <details>
@@ -127,7 +127,7 @@ export default function Settings() {
     <article className="card storage-access-card">
       <div className="storage-access-heading"><div className="setting-icon"><FolderOpen /></div><div><h2>Shared storage &amp; media files</h2><p className="muted">Browse files on this computer's C: drive and other accessible drives, including from another device on your local network.</p></div></div>
       <ol>
-        <li>On another device connected to the same trusted Wi-Fi/network, open <code>http://&lt;PC-IP&gt;:5173/storage</code>, replacing <code>&lt;PC-IP&gt;</code> with this computer's local IP address.</li>
+        <li>On another device connected to the same trusted Wi-Fi/network, open <code>https://&lt;PC-IP&gt;:5173/storage</code>, replacing <code>&lt;PC-IP&gt;</code> with this computer's local IP address.</li>
         <li>Browse folders, preview supported images, audio/video, and text files, and download files. The browser does not modify or delete your files.</li>
       </ol>
       <Link className="storage-access-link" to="/storage">Open Storage Explorer <ArrowUpRight size={16} /></Link>

@@ -55,7 +55,26 @@ function Get-LanIpv4 {
 
 $lanIp = Get-LanIpv4
 if ($lanIp) {
-    Write-Host "LocalAI LAN address: http://$lanIp`:5173" -ForegroundColor Cyan
+    $mkcert = Get-Command mkcert -ErrorAction SilentlyContinue
+    if (-not $mkcert) {
+        $mkcert = Get-ChildItem "$env:LOCALAPPDATA\Microsoft\WinGet\Packages" -Filter mkcert.exe -Recurse -ErrorAction SilentlyContinue |
+            Sort-Object FullName -Descending |
+            Select-Object -First 1
+    }
+
+    if ($mkcert) {
+        $mkcertExe = if ($mkcert.Source) { $mkcert.Source } else { $mkcert.FullName }
+        & $mkcertExe -install 2>$null
+        New-Item -ItemType Directory -Force -Path "$PSScriptRoot\..\frontend\certs" | Out-Null
+        & $mkcertExe `
+            -key-file "$PSScriptRoot\..\frontend\certs\localhost-key.pem" `
+            -cert-file "$PSScriptRoot\..\frontend\certs\localhost.pem" `
+            localhost 127.0.0.1 ::1 $lanIp
+        Write-Host "LocalAI LAN address: https://$lanIp`:5173" -ForegroundColor Cyan
+    } else {
+        Write-Warning "mkcert was not found. Install it with 'winget install FiloSottile.mkcert' to enable trusted HTTPS."
+        Write-Host "LocalAI LAN address: https://$lanIp`:5173 (browser may warn until mkcert is installed)" -ForegroundColor Yellow
+    }
 }
 
 $ollama = Get-Command ollama.exe -ErrorAction SilentlyContinue
