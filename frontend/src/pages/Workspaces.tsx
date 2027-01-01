@@ -1,5 +1,6 @@
 import { FormEvent, useEffect, useState } from "react";
 import RecordsDrawer from "../components/RecordsDrawer";
+import { api } from "../api";
 import { CheckCircle2, Download, FileImage, FileText, FolderOpen, LoaderCircle, Maximize2, Minimize2, ScanLine, Search, Sparkles, Trash2, UploadCloud, WandSparkles, X } from "lucide-react";
 
 export default function Workspaces({ kind }: { kind: string }) {
@@ -26,9 +27,31 @@ export default function Workspaces({ kind }: { kind: string }) {
 
   if (kind === "Document Intelligence") return <DocumentVault />;
 
+  const prepareImage = async (file: File) => {
+    if (!file.type.startsWith("image/") || file.size <= 4 * 1024 * 1024) return file;
+    try {
+      const bitmap = await createImageBitmap(file);
+      const scale = Math.min(1, 1600 / Math.max(bitmap.width, bitmap.height));
+      const canvas = document.createElement("canvas");
+      canvas.width = Math.max(1, Math.round(bitmap.width * scale));
+      canvas.height = Math.max(1, Math.round(bitmap.height * scale));
+      const context = canvas.getContext("2d");
+      if (!context) { bitmap.close(); return file; }
+      context.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+      bitmap.close();
+      const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, "image/jpeg", 0.82));
+      if (!blob || blob.size >= file.size) return file;
+      return new File([blob], file.name.replace(/\.[^.]+$/, "") + ".jpg", { type: "image/jpeg" });
+    } catch {
+      return file;
+    }
+  };
+
   const addFiles = (incoming: FileList | null) => {
     if (!incoming) return;
-    setFiles((current) => [...current, ...Array.from(incoming)].slice(0, 10));
+    void Promise.all(Array.from(incoming).map(prepareImage)).then((prepared) => {
+      setFiles((current) => [...current, ...prepared].slice(0, 10));
+    });
   };
 
   const run = async (event: FormEvent) => {
@@ -49,9 +72,12 @@ export default function Workspaces({ kind }: { kind: string }) {
         form.append("instruction", instruction);
         form.append("preset", instruction.slice(0, 80));
         form.append("force", String(forceRun));
-        const response = await fetch("/api/analyze-files", { method: "POST", body: form });
-        if (!response.ok) throw new Error(await response.text());
-        const data = await response.json();
+        const data = await api<{
+          cached?: boolean;
+          message?: { content?: string };
+          content?: string;
+          response?: string;
+        }>("/analyze-files", { method: "POST", body: form });
         const content = data.message?.content || data.content || data.response || JSON.stringify(data, null, 2);
         setCachedResult(Boolean(data.cached));
         setRunProgress(100);
@@ -61,16 +87,16 @@ export default function Workspaces({ kind }: { kind: string }) {
         const form = new FormData();
         for (const file of files) form.append("files", file);
         form.append("force", String(forceRun));
-        const response = await fetch("/api/ocr", { method: "POST", body: form });
-        if (!response.ok) throw new Error(await response.text());
-        const payload = await response.json() as { documents?: Array<{ name: string; text: string }> } | Array<{ name: string; text: string }>;
+        const payload = await api<{ documents?: Array<{ name: string; text: string }>; cached?: boolean } | Array<{ name: string; text: string }>>("/ocr", { method: "POST", body: form });
         const documents = Array.isArray(payload) ? payload : payload.documents || [];
         setCachedResult(!Array.isArray(payload) && Boolean((payload as { cached?: boolean }).cached));
         setResult(documents.map((document) => `## ${document.name}\n\n${document.text}`).join("\n\n"));
       } else {
-        const response = await fetch("/api/analyze", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ text, instruction, workspaceTool: kind === "Code Assistant" ? "code" : "analyzer", force: forceRun }) });
-        if (!response.ok) throw new Error(await response.text());
-        const data = await response.json();
+        const data = await api<{ message?: { content?: string }; response?: string }>("/analyze", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ text, instruction, workspaceTool: kind === "Code Assistant" ? "code" : "analyzer", force: forceRun })
+        });
         setResult(data.message?.content || data.response || JSON.stringify(data, null, 2));
       }
     } catch (error) { setResult(`Error: ${(error as Error).message}`); }
@@ -200,8 +226,11 @@ function DocumentVault() {
   const [previewFullscreen, setPreviewFullscreen] = useState(false);
 
   const load = async (search = "") => {
-    const response = await fetch(`/api/documents${search ? `?q=${encodeURIComponent(search)}` : ""}`);
-    if (response.ok) setDocuments(await response.json());
+    try {
+      setDocuments(await api<VaultDocument[]>(`/documents${search ? `?q=${encodeURIComponent(search)}` : ""}`));
+    } catch {
+      setDocuments([]);
+    }
   };
   useEffect(() => { void load(); }, []);
 
@@ -222,20 +251,9 @@ function DocumentVault() {
     const form = new FormData();
     Array.from(incoming).forEach((file) => form.append("files", file));
     try {
-      const created = await new Promise<VaultDocument[]>((resolve, reject) => {
-        const request = new XMLHttpRequest();
-        request.open("POST", "/api/documents");
-        request.upload.onprogress = (event) => {
-          if (event.lengthComputable) setUploadProgress(Math.min(100, Math.round(event.loaded / event.total * 100)));
-        };
-        request.onload = () => {
-          if (request.status >= 200 && request.status < 300) {
-            try { resolve(JSON.parse(request.responseText)); } catch { resolve([]); }
-          } else reject(new Error(request.responseText || "Upload failed"));
-        };
-        request.onerror = () => reject(new Error("Upload failed"));
-        request.send(form);
-      });
+      setUploadProgress(35);
+      const created = await api<VaultDocument[]>("/documents", { method: "POST", body: form });
+      setUploadProgress(90);
       setUploadProgress(100);
       setDocuments((current) => [...created, ...current.filter((document) => !(document as VaultDocument & { uploading?: boolean }).uploading)]);
       if (created[0]) setSelected(created[0]);
@@ -249,7 +267,7 @@ function DocumentVault() {
     }
   };
   const remove = async (id: string) => {
-    await fetch(`/api/documents/${id}`, { method: "DELETE" });
+    await api(`/documents/${id}`, { method: "DELETE" });
     if (selected?.id === id) setSelected(null);
     await load(query);
   };
@@ -276,10 +294,12 @@ function DocumentVault() {
     try {
       await new Promise((resolve) => window.setTimeout(resolve, 120));
       setAiState("Preparing local context"); setAiProgress(24);
-      const response = await fetch("/api/analyze", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ text: selected.text.slice(0, 6000), instruction, workspaceTool: "document" }) });
-      if (!response.ok) throw new Error(await response.text());
       setAiState("Local model is thinking"); setAiProgress(38);
-      const data = await response.json();
+      const data = await api<{ content?: string; message?: { content?: string; thinking?: string }; response?: string }>("/analyze", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ text: selected.text.slice(0, 6000), instruction, workspaceTool: "document" })
+      });
       const content = data.content || data.message?.content || data.response || data.message?.thinking;
       setAiProgress(100);
       const result = typeof content === "string" && content.trim()

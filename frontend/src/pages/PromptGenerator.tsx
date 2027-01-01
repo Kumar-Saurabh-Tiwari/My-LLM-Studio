@@ -1,5 +1,6 @@
 import { FormEvent, useEffect, useState } from "react";
 import { Check, Copy, LoaderCircle, WandSparkles } from "lucide-react";
+import { api } from "../api";
 
 type SettingsData = { defaultModel: string; availableModels: string[] };
 
@@ -30,7 +31,7 @@ export default function PromptGenerator() {
   }, [busy]);
 
   useEffect(() => {
-    fetch("/api/settings").then((response) => response.json()).then((settings: SettingsData) => {
+    api<SettingsData>("/settings").then((settings) => {
       setModels(settings.availableModels || []);
       setModel(settings.defaultModel || settings.availableModels?.[0] || "");
     }).catch(() => setModels([]));
@@ -43,7 +44,7 @@ export default function PromptGenerator() {
     setOutput("");
     const system = `Create a clear, detailed and reusable prompt for the following request. Return only the final prompt, with concise sections for role, objective, context, instructions, output format and constraints when useful. Prompt type: ${template}. Tone: ${tone}.`;
     try {
-      const response = await fetch("/api/chat", {
+      const data = await api<{ message?: { content?: string }; response?: string }>("/chat", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -55,8 +56,6 @@ export default function PromptGenerator() {
           ]
         })
       });
-      if (!response.ok) throw new Error(await response.text());
-      const data = await response.json();
       setOutput(data.message?.content || data.response || "");
     } catch (error) {
       setOutput(`Unable to generate prompt: ${(error as Error).message}`);

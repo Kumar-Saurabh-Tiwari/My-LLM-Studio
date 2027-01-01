@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { ArrowLeft, ArrowRight, ArrowUp, Download, FileText, Film, Folder, HardDrive, Image as ImageIcon, LayoutGrid, List, LoaderCircle, Monitor, Music2, ShieldAlert, X } from "lucide-react";
 import RecordsDrawer from "../components/RecordsDrawer";
+import { api } from "../api";
 
 type StorageDrive = { name: string; path: string };
 type QuickAccessFolder = { name: string; path: string; icon: string };
@@ -17,18 +18,7 @@ type DirectoryResult = { path: string; parentPath: string | null; entries: Stora
 type TextPreview = { text: string; truncated: boolean };
 
 async function storageJson<T>(url: string): Promise<T> {
-  const response = await fetch(url);
-  if (!response.ok) {
-    let message = response.statusText;
-    try {
-      const body = await response.json() as { error?: string };
-      message = body.error || message;
-    } catch {
-      // Use the HTTP status text if the response is not JSON.
-    }
-    throw new Error(message || `Request failed (${response.status})`);
-  }
-  return response.json() as Promise<T>;
+  return api<T>(url);
 }
 
 function formatSize(size: number | null) {

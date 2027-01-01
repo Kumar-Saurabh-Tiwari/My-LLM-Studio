@@ -137,6 +137,8 @@ Jarvis and chat voice conversation now process visible text and speech concurren
 - Windows Storage Explorer with quick access to Desktop, Downloads, Documents, Pictures, Music, and Videos; read-only browsing, media previews, and downloads across accessible drives;
 - local extraction/caching with Tesseract and `pdf-parse`.
 
+AI Analyzer uploads are preprocessed in the browser before transmission: images larger than 4 MB are resized to a maximum dimension of 1600 pixels and compressed to JPEG at quality 82 when possible. This lowers upload and memory cost while preserving the document/screenshot details needed for OCR and vision analysis.
+
 #### AI Analyzer workflow
 
 1. Upload an image or document, choose an instruction or preset, optionally add context, and start the local analysis.
