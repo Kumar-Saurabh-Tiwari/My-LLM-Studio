@@ -1,4 +1,5 @@
-import { NavLink, Route, Routes } from "react-router-dom";
+import { NavLink, Navigate, Route, Routes, useLocation } from "react-router-dom";
+import { useEffect, useState, type ReactNode } from "react";
 import type { CSSProperties } from "react";
 import { Bot, BookOpen, Boxes, ChartNoAxesCombined, Code2, FileScan, HardDrive, LayoutDashboard, MessageSquareText, Settings as SettingsIcon, Sparkles, WandSparkles, Workflow } from "lucide-react";
 import Dashboard from "./pages/Dashboard";
@@ -11,6 +12,8 @@ import PromptGenerator from "./pages/PromptGenerator";
 import Storage from "./pages/Storage";
 import GlobalHeader from "./components/GlobalHeader";
 import JarvisAssistant from "./components/JarvisAssistant";
+import Auth, { type AuthUser } from "./pages/Auth";
+import { api, setApiTransportKey } from "./api";
 
 const links = [
   ["/", "Dashboard", LayoutDashboard],
@@ -29,6 +32,33 @@ const links = [
 ] as const;
 
 export default function App() {
+  const [user, setUser] = useState<AuthUser | null>(null);
+  const [authLoading, setAuthLoading] = useState(true);
+  useEffect(() => {
+    api<{ user: AuthUser; transportKey: string }>("/auth/me")
+      .then((result) => { if (result.transportKey) setApiTransportKey(result.transportKey); setUser(result.user); })
+      .catch(() => setUser(null))
+      .finally(() => setAuthLoading(false));
+  }, []);
+
+  if (authLoading) return <main className="auth-loading">Loading LocalAI Studio...</main>;
+
+  const Protected = ({ children }: { children: ReactNode }) => {
+    const location = useLocation();
+    if (!user) return <Navigate to="/login" replace state={{ from: location.pathname }} />;
+    return <>{children}</>;
+  };
+
+  if (!user) {
+    return (
+      <Routes>
+        <Route path="/login" element={<Auth mode="login" onAuthenticated={setUser} />} />
+        <Route path="/register" element={<Auth mode="register" onAuthenticated={setUser} />} />
+        <Route path="*" element={<Navigate to="/login" replace />} />
+      </Routes>
+    );
+  }
+
   return (
     <div className="app-shell">
       <aside>
@@ -40,7 +70,7 @@ export default function App() {
         ))}</nav>
       </aside>
       <main>
-        <GlobalHeader />
+        <GlobalHeader user={user} />
         <Routes>
           <Route path="/" element={<Dashboard />} />
           <Route path="/models" element={<Models />} />

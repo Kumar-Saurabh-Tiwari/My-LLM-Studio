@@ -12,13 +12,20 @@ import path from "node:path";
 import crypto from "node:crypto";
 import { promisify } from "node:util";
 import si from "systeminformation";
+import cookieParser from "cookie-parser";
+import bcrypt from "bcryptjs";
+import jwt from "jsonwebtoken";
 import Conversation from "./models/Conversation.js";
+import User from "./models/User.js";
+import ToolRecord from "./models/ToolRecord.js";
 import { health, models, ps, show, generate, pull, remove } from "./services/ollama.service.js";
+import { decryptPayload, encryptPayload, transportKey } from "./utils/cryptoPayload.js";
 
 const app = express();
 const execFileAsync = promisify(execFile);
-app.use(cors());
+app.use(cors({ origin: true, credentials: true }));
 app.use(express.json({ limit: "25mb" }));
+app.use(cookieParser());
 
 const upload = multer({ storage: multer.memoryStorage(), limits: { fileSize: 25 * 1024 * 1024 } });
 const documentVaultDir = path.resolve(process.cwd(), "data", "documents");
@@ -155,6 +162,8 @@ function readDocumentIndex() {
 }
 function writeDocumentIndex(items) { fs.writeFileSync(documentIndexPath, JSON.stringify(items, null, 2)); }
 const memoryConversations = [];
+const memoryUsers = [];
+const memoryToolRecords = [];
 let runtimeDefaultModel = process.env.DEFAULT_MODEL || "qwen3.5:4b";
 const aiRequests = [];
 const analyzeCache = new Map();
@@ -319,26 +328,26 @@ async function liveSystem() {
   };
 }
 
-async function conversationCreate(body) {
-  if (mongoose.connection.readyState === 1) return Conversation.create(body);
-  const conversation = { _id: crypto.randomUUID(), createdAt: new Date(), updatedAt: new Date(), ...body };
+async function conversationCreate(userId, body) {
+  if (mongoose.connection.readyState === 1) return Conversation.create({ ...body, userId });
+  const conversation = { _id: crypto.randomUUID(), userId: String(userId), createdAt: new Date(), updatedAt: new Date(), ...body };
   memoryConversations.unshift(conversation);
   return conversation;
 }
 
-async function conversationList() {
-  if (mongoose.connection.readyState === 1) return Conversation.find().sort({ updatedAt: -1 }).lean();
-  return memoryConversations;
+async function conversationList(userId) {
+  if (mongoose.connection.readyState === 1) return Conversation.find({ userId }).sort({ updatedAt: -1 }).lean();
+  return memoryConversations.filter((item) => item.userId === String(userId));
 }
 
-async function conversationGet(id) {
-  if (mongoose.connection.readyState === 1) return Conversation.findById(id).lean();
-  return memoryConversations.find((item) => item._id === id) || null;
+async function conversationGet(userId, id) {
+  if (mongoose.connection.readyState === 1) return Conversation.findOne({ _id: id, userId }).lean();
+  return memoryConversations.find((item) => item._id === id && item.userId === String(userId)) || null;
 }
 
-async function conversationSave(id, body) {
-  if (mongoose.connection.readyState === 1) return Conversation.findByIdAndUpdate(id, body, { new: true }).lean();
-  const index = memoryConversations.findIndex((item) => item._id === id);
+async function conversationSave(userId, id, body) {
+  if (mongoose.connection.readyState === 1) return Conversation.findOneAndUpdate({ _id: id, userId }, body, { new: true }).lean();
+  const index = memoryConversations.findIndex((item) => item._id === id && item.userId === String(userId));
   if (index < 0) return null;
   memoryConversations[index] = { ...memoryConversations[index], ...body, updatedAt: new Date() };
   return memoryConversations[index];
@@ -350,6 +359,136 @@ async function ollamaChat(payload) {
   return response;
 }
 
+const jwtSecret = () => process.env.JWT_SECRET || "local-development-change-this-secret";
+function publicUser(user) {
+  return { id: String(user._id), name: user.name, email: user.email, avatar: user.avatar || "", createdAt: user.createdAt };
+}
+function setAuthCookie(res, user) {
+  const token = jwt.sign({ sub: String(user._id), email: user.email }, jwtSecret(), { expiresIn: "7d" });
+  res.cookie("localai_auth", token, {
+    httpOnly: true,
+    sameSite: "lax",
+    secure: reqSecure,
+    maxAge: 7 * 24 * 60 * 60 * 1000
+  });
+  return token;
+}
+let reqSecure = false;
+app.use((req, _res, next) => {
+  reqSecure = req.secure || req.headers["x-forwarded-proto"] === "https";
+  next();
+});
+
+async function requireAuth(req, res, next) {
+  try {
+    const token = req.cookies?.localai_auth || String(req.headers.authorization || "").replace(/^Bearer\s+/i, "");
+    if (!token) return res.status(401).json({ error: "Authentication required" });
+    const payload = jwt.verify(token, jwtSecret());
+    let user;
+    if (mongoose.connection.readyState === 1) user = await User.findById(payload.sub).lean();
+    else user = memoryUsers.find((item) => item._id === payload.sub);
+    if (!user) return res.status(401).json({ error: "Authentication required" });
+    req.user = { id: String(user._id), name: user.name, email: user.email, avatar: user.avatar || "" };
+    next();
+  } catch {
+    res.status(401).json({ error: "Authentication required" });
+  }
+}
+
+function decryptApiBody(req, res, next) {
+  if (!req.body || req.body.plaintext || !req.body.alg) return next();
+  try { req.body = decryptPayload(req.body); next(); }
+  catch (error) { res.status(error.status || 400).json({ error: error.message }); }
+}
+
+app.post("/api/auth/register", decryptApiBody, async (req, res, next) => {
+  try {
+    const name = String(req.body?.name || "").trim();
+    const email = String(req.body?.email || "").trim().toLowerCase();
+    const password = String(req.body?.password || "");
+    if (name.length < 2) return res.status(400).json({ error: "Enter a valid display name." });
+    if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return res.status(400).json({ error: "Enter a valid email address." });
+    if (password.length < 8) return res.status(400).json({ error: "Password must be at least 8 characters." });
+    const passwordHash = await bcrypt.hash(password, 11);
+    let user;
+    if (mongoose.connection.readyState === 1) {
+      if (await User.findOne({ email })) return res.status(409).json({ error: "An account already exists for this email." });
+      user = await User.create({ name, email, passwordHash });
+    } else {
+      if (memoryUsers.some((item) => item.email === email)) return res.status(409).json({ error: "An account already exists for this email." });
+      user = { _id: crypto.randomUUID(), name, email, passwordHash, avatar: "", createdAt: new Date() };
+      memoryUsers.push(user);
+    }
+    setAuthCookie(res, user);
+    res.status(201).json({ user: publicUser(user), transportKey: transportKey().toString("base64") });
+  } catch (error) { next(error); }
+});
+
+app.post("/api/auth/login", decryptApiBody, async (req, res, next) => {
+  try {
+    const email = String(req.body?.email || "").trim().toLowerCase();
+    const password = String(req.body?.password || "");
+    let user;
+    if (mongoose.connection.readyState === 1) user = await User.findOne({ email }).lean();
+    else user = memoryUsers.find((item) => item.email === email);
+    if (!user || !(await bcrypt.compare(password, user.passwordHash))) {
+      return res.status(401).json({ error: "Invalid email or password." });
+    }
+    setAuthCookie(res, user);
+    res.json({ user: publicUser(user), transportKey: transportKey().toString("base64") });
+  } catch (error) { next(error); }
+});
+
+app.post("/api/auth/logout", (_req, res) => {
+  res.clearCookie("localai_auth", { httpOnly: true, sameSite: "lax", secure: reqSecure });
+  res.status(204).end();
+});
+
+app.get("/api/auth/me", requireAuth, (_req, res) => res.json({ user: _req.user, transportKey: transportKey().toString("base64") }));
+
+app.patch("/api/auth/profile", requireAuth, decryptApiBody, async (req, res, next) => {
+  try {
+    const name = req.body?.name == null ? undefined : String(req.body.name).trim();
+    const email = req.body?.email == null ? undefined : String(req.body.email).trim().toLowerCase();
+    const avatar = req.body?.avatar == null ? undefined : String(req.body.avatar).slice(0, 2_000_000);
+    const currentPassword = String(req.body?.currentPassword || "");
+    const newPassword = String(req.body?.newPassword || "");
+    if (name !== undefined && name.length < 2) return res.status(400).json({ error: "Enter a valid display name." });
+    if (email !== undefined && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)) return res.status(400).json({ error: "Enter a valid email address." });
+    if (newPassword && (newPassword.length < 8 || !currentPassword)) return res.status(400).json({ error: "Enter the current password and an 8-character new password." });
+    let user;
+    if (mongoose.connection.readyState === 1) user = await User.findById(req.user.id);
+    else user = memoryUsers.find((item) => item._id === req.user.id);
+    if (!user) return res.status(404).json({ error: "Profile not found" });
+    if (newPassword && !(await bcrypt.compare(currentPassword, user.passwordHash))) return res.status(401).json({ error: "Current password is incorrect." });
+    if (email !== undefined && email !== user.email) {
+      const duplicate = mongoose.connection.readyState === 1
+        ? await User.findOne({ email, _id: { $ne: user._id } })
+        : memoryUsers.find((item) => item.email === email && item._id !== user._id);
+      if (duplicate) return res.status(409).json({ error: "An account already exists for this email." });
+    }
+    if (name !== undefined) user.name = name;
+    if (email !== undefined) user.email = email;
+    if (avatar !== undefined) user.avatar = avatar;
+    if (newPassword) user.passwordHash = await bcrypt.hash(newPassword, 11);
+    if (mongoose.connection.readyState === 1) await user.save();
+    res.json({ user: publicUser(user) });
+  } catch (error) { next(error); }
+});
+
+app.use("/api", (req, res, next) => {
+  if (!req.path.startsWith("/auth/") && req.path !== "/health") {
+    const originalJson = res.json.bind(res);
+    res.json = (body) => originalJson(encryptPayload(body));
+  }
+  next();
+});
+
+app.use("/api", (req, res, next) => {
+  if (req.path === "/health" || req.path.startsWith("/auth/")) return next();
+  return requireAuth(req, res, next);
+});
+
 app.get("/api/health", async (_req, res, next) => {
   try {
     const status = await health();
@@ -357,7 +496,7 @@ app.get("/api/health", async (_req, res, next) => {
   } catch (error) { next(error); }
 });
 
-app.get("/api/dashboard", async (_req, res, next) => {
+app.get("/api/dashboard", async (req, res, next) => {
   try {
     const [installed, running] = await Promise.all([models(), ps()]);
     const system = await liveSystem();
@@ -393,7 +532,7 @@ app.get("/api/dashboard", async (_req, res, next) => {
       ollamaConnected: true,
       installedModels: installed,
       runningModels: running,
-      conversations: (await conversationList()).slice(0, 8),
+      conversations: (await conversationList(req.user.id)).slice(0, 8),
       resources: system,
       metrics: {
         totalRequests: aiRequests.length,
@@ -463,7 +602,7 @@ app.get("/api/settings", async (_req, res, next) => {
   } catch (error) { next(error); }
 });
 
-app.put("/api/settings", async (req, res, next) => {
+app.put("/api/settings", decryptApiBody, async (req, res, next) => {
   try {
     const model = String(req.body.defaultModel || "");
     const installed = await models();
@@ -495,25 +634,25 @@ app.delete("/api/models/:model", async (req, res, next) => {
   } catch (error) { next(error); }
 });
 
-app.get("/api/conversations", async (_req, res, next) => {
-  try { res.json(await conversationList()); } catch (error) { next(error); }
+app.get("/api/conversations", async (req, res, next) => {
+  try { res.json(await conversationList(req.user.id)); } catch (error) { next(error); }
 });
 
-app.post("/api/conversations", async (req, res, next) => {
-  try { res.status(201).json(await conversationCreate(req.body)); } catch (error) { next(error); }
+app.post("/api/conversations", decryptApiBody, async (req, res, next) => {
+  try { res.status(201).json(await conversationCreate(req.user.id, req.body)); } catch (error) { next(error); }
 });
 
 app.get("/api/conversations/:id", async (req, res, next) => {
   try {
-    const conversation = await conversationGet(req.params.id);
+    const conversation = await conversationGet(req.user.id, req.params.id);
     if (!conversation) return res.status(404).json({ error: "Conversation not found" });
     res.json(conversation);
   } catch (error) { next(error); }
 });
 
-app.put("/api/conversations/:id", async (req, res, next) => {
+app.put("/api/conversations/:id", decryptApiBody, async (req, res, next) => {
   try {
-    const conversation = await conversationSave(req.params.id, req.body);
+    const conversation = await conversationSave(req.user.id, req.params.id, req.body);
     if (!conversation) return res.status(404).json({ error: "Conversation not found" });
     res.json(conversation);
   } catch (error) { next(error); }
@@ -522,10 +661,10 @@ app.put("/api/conversations/:id", async (req, res, next) => {
 app.delete("/api/conversations/:id", async (req, res, next) => {
   try {
     if (mongoose.connection.readyState === 1) {
-      const deleted = await Conversation.findByIdAndDelete(req.params.id);
+      const deleted = await Conversation.findOneAndDelete({ _id: req.params.id, userId: req.user.id });
       if (!deleted) return res.status(404).json({ error: "Conversation not found" });
     } else {
-      const index = memoryConversations.findIndex((item) => item._id === req.params.id);
+      const index = memoryConversations.findIndex((item) => item._id === req.params.id && item.userId === String(req.user.id));
       if (index < 0) return res.status(404).json({ error: "Conversation not found" });
       memoryConversations.splice(index, 1);
     }
@@ -533,7 +672,7 @@ app.delete("/api/conversations/:id", async (req, res, next) => {
   } catch (error) { next(error); }
 });
 
-app.post("/api/chat", async (req, res, next) => {
+app.post("/api/chat", decryptApiBody, async (req, res, next) => {
   try {
     if (!Array.isArray(req.body?.messages) || req.body.messages.length === 0) {
       return res.status(400).json({ error: "At least one chat message is required." });
@@ -553,13 +692,13 @@ app.post("/api/chat", async (req, res, next) => {
   } catch (error) { next(error); }
 });
 
-app.post("/api/web-search", async (req, res, next) => {
+app.post("/api/web-search", decryptApiBody, async (req, res, next) => {
   const query = typeof req.body?.query === "string" ? req.body.query.trim() : "";
   if (!query || query.length > 400) {
     return res.status(400).json({ error: "Enter a search query of 1 to 400 characters." });
   }
   const controller = new AbortController();
-  const timeout = setTimeout(() => controller.abort(), 12000);
+  const timeout = setTimeout(() => controller.abort(), 4000);
   try {
     const url = new URL("https://api.duckduckgo.com/");
     url.searchParams.set("q", query);
@@ -613,7 +752,7 @@ app.post("/api/web-search", async (req, res, next) => {
   }
 });
 
-app.post("/api/analyze", async (req, res, next) => {
+app.post("/api/analyze", decryptApiBody, async (req, res, next) => {
   try {
     const { text = "", instruction = "Analyze the following content.", model = runtimeDefaultModel } = req.body;
     const cacheKey = crypto.createHash("sha256").update(`${model}\0${instruction}\0${text}`).digest("hex");
@@ -634,7 +773,18 @@ app.post("/api/analyze", async (req, res, next) => {
     const result = { ...raw, content, message: { ...(raw?.message || {}), content } };
     analyzeCache.set(cacheKey, result);
     if (analyzeCache.size > 100) analyzeCache.delete(analyzeCache.keys().next().value);
+    if (mongoose.connection.readyState === 1) await ToolRecord.create({ userId: req.user.id, kind: "analyzer", title: instruction.slice(0, 120), input: { text: text.slice(0, 6000), instruction, model }, output: result });
+    else memoryToolRecords.unshift({ id: crypto.randomUUID(), userId: String(req.user.id), kind: "analyzer", input: { text: text.slice(0, 6000), instruction, model }, output: result, createdAt: new Date() });
     res.json({ cached: false, ...result });
+  } catch (error) { next(error); }
+});
+
+app.get("/api/tool-records", async (req, res, next) => {
+  try {
+    const records = mongoose.connection.readyState === 1
+      ? await ToolRecord.find({ userId: req.user.id }).sort({ createdAt: -1 }).limit(200).lean()
+      : memoryToolRecords.filter((item) => item.userId === String(req.user.id)).slice(0, 200);
+    res.json(records);
   } catch (error) { next(error); }
 });
 
@@ -649,6 +799,8 @@ app.post("/api/ocr", upload.array("files", 10), async (req, res, next) => {
       }
       documents.push({ name: file.originalname, text });
     }
+    if (mongoose.connection.readyState === 1) await ToolRecord.create({ userId: req.user.id, kind: "ocr", title: "OCR scan", input: { filenames: documents.map((item) => item.name) }, output: { documents } });
+    else memoryToolRecords.unshift({ id: crypto.randomUUID(), userId: String(req.user.id), kind: "ocr", input: { filenames: documents.map((item) => item.name) }, output: { documents }, createdAt: new Date() });
     res.json(documents);
   } catch (error) { next(error); }
 });

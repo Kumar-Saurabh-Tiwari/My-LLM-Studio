@@ -2,10 +2,14 @@ export function splitSpeechChunks(text: string, flush = false) {
   const chunks: string[] = [];
   let remainder = text;
   while (remainder.trim()) {
-    const boundary = /[.!?](?:["')\]]*)\s+|\n{2,}|[,;:]\s+/.exec(remainder);
+    const boundary = /[.!?](?:["')\]]*)\s+|\n{1,}|[,;:]\s+/.exec(remainder);
     if (boundary) {
       const end = boundary.index + boundary[0].length;
-      if (end < 55 && !/[.!?]/.test(boundary[0])) break;
+      const isSentenceBoundary = /[.!?]/.test(boundary[0]) || /\n/.test(boundary[0]);
+      const wordCount = remainder.slice(0, boundary.index).trim().split(/\s+/).filter(Boolean).length;
+      // The first long spoken fragment can end at a comma after at least 12 words,
+      // which lowers time-to-first-audio without making short sentences overly abrupt.
+      if (!isSentenceBoundary && wordCount < 12) break;
       chunks.push(remainder.slice(0, end).trim());
       remainder = remainder.slice(end);
       continue;
@@ -27,8 +31,35 @@ export function splitSpeechChunks(text: string, flush = false) {
 export function cleanSpeechText(text: string) {
   return text.replace(/```[\s\S]*?```/g, "Code block omitted.")
     .replace(/\[([^\]]+)\]\([^)]+\)/g, "$1")
-    .replace(/[`*_>#]/g, "")
+    .replace(/https?:\/\/\S+/gi, "")
+    .replace(/[\p{Extended_Pictographic}\uFE0F]/gu, "")
+    .replace(/[`*_>#•●▪◦–—]/g, "")
+    .replace(/^\s*(?:[-+]|\d+[.)])\s+/gm, "")
+    .replace(/\s+/g, " ")
     .trim();
+}
+
+export function liveJarvisSystemContext() {
+  const now = new Date();
+  const timezone = Intl.DateTimeFormat().resolvedOptions().timeZone || "local timezone";
+  const date = new Intl.DateTimeFormat(undefined, {
+    weekday: "long",
+    year: "numeric",
+    month: "long",
+    day: "numeric"
+  }).format(now);
+  const time = new Intl.DateTimeFormat(undefined, {
+    hour: "2-digit",
+    minute: "2-digit",
+    second: "2-digit"
+  }).format(now);
+  return [
+    "You are Jarvis, a fast, accurate local voice and chat assistant.",
+    `Live local context: ${date}; exact local time ${time}; timezone ${timezone}.`,
+    "Use this live context for date/time answers. Answer directly in short, natural spoken sentences when voice mode is active.",
+    "Never guess or hallucinate live facts such as dates, holidays, weather, or news.",
+    "If verified web search results are not available, say so briefly in one sentence instead of making it up."
+  ].join("\n");
 }
 
 export function isSpeechEcho(heardText: string, spokenText: string) {
