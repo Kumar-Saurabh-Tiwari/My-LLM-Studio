@@ -20,6 +20,7 @@ import User from "./models/User.js";
 import ToolRecord from "./models/ToolRecord.js";
 import { health, models, ps, show, generate, pull, remove } from "./services/ollama.service.js";
 import { decryptPayload, encryptPayload, transportKey } from "./utils/cryptoPayload.js";
+import { acquireSemaphore, cacheGet, cacheHash, cacheSet, initRedis, redisStatus, releaseSemaphore } from "./services/redis.service.js";
 
 const app = express();
 const execFileAsync = promisify(execFile);
@@ -69,6 +70,9 @@ const storageMediaTypes = new Map([
 ]);
 const storageTextExtensions = new Set([".txt", ".md", ".csv", ".json", ".log", ".xml", ".yaml", ".yml", ".js", ".jsx", ".ts", ".tsx", ".py", ".html", ".css", ".ini", ".cfg", ".conf", ".sql"]);
 fs.mkdirSync(documentVaultDir, { recursive: true });
+const recordFilesDir = path.resolve(process.cwd(), "data", "records");
+fs.mkdirSync(recordFilesDir, { recursive: true });
+void initRedis();
 
 function storageError(message, status) {
   const error = new Error(message);
@@ -221,6 +225,33 @@ async function extractFileText(file) {
   if (file.mimetype.startsWith("text/") || /\.(md|csv|json|txt)$/i.test(file.originalname)) return file.buffer.toString("utf8");
   if (file.mimetype.startsWith("image/")) return recognizeImage(file.buffer);
   return "";
+}
+
+function saveRecordFiles(files = []) {
+  return (files || []).map((file) => {
+    const sha256Hash = crypto.createHash("sha256").update(file.buffer).digest("hex");
+    const extension = path.extname(file.originalname || "").replace(/[^.a-z0-9]/gi, "").slice(0, 12);
+    const storedName = `${sha256Hash}${extension}`;
+    const storagePath = path.join(recordFilesDir, storedName);
+    if (!fs.existsSync(storagePath)) fs.writeFileSync(storagePath, file.buffer);
+    return {
+      originalName: file.originalname,
+      mimeType: file.mimetype,
+      sizeBytes: file.size,
+      storagePath,
+      thumbnailUrl: file.mimetype.startsWith("image/") ? `/api/records/file/${sha256Hash}${extension}` : "",
+      sha256Hash
+    };
+  });
+}
+
+async function persistToolRecord(data) {
+  if (mongoose.connection.readyState === 1) {
+    return ToolRecord.create(data);
+  }
+  const record = { _id: crypto.randomUUID(), id: crypto.randomUUID(), createdAt: new Date(), updatedAt: new Date(), ...data };
+  memoryToolRecords.unshift(record);
+  return record;
 }
 
 app.use((req, res, next) => {
@@ -492,7 +523,12 @@ app.use("/api", (req, res, next) => {
 app.get("/api/health", async (_req, res, next) => {
   try {
     const status = await health();
-    res.json({ status: "ok", ollama: status, mongodb: mongoose.connection.readyState === 1 ? "connected" : "memory-fallback" });
+    res.json({
+      status: "ok",
+      ollama: status,
+      mongodb: mongoose.connection.readyState === 1 ? "connected" : "memory-fallback",
+      redis: redisStatus()
+    });
   } catch (error) { next(error); }
 });
 
@@ -678,16 +714,56 @@ app.post("/api/chat", decryptApiBody, async (req, res, next) => {
       return res.status(400).json({ error: "At least one chat message is required." });
     }
     const payload = { ...req.body, think: req.body.think ?? false };
+    const started = Date.now();
+    const workspaceTool = req.body.workspaceTool === "code" ? "code" : "chat";
+    const prompt = String(req.body.messages.filter((item) => item.role === "user").map((item) => item.content).join("\n").slice(0, 1200));
     const response = await ollamaChat(payload);
     if (req.body.stream !== false) {
       res.setHeader("Content-Type", "application/x-ndjson");
       res.setHeader("Cache-Control", "no-cache");
       res.setHeader("X-Accel-Buffering", "no");
       res.flushHeaders();
-      for await (const chunk of response.body) res.write(chunk);
+      let streamedOutput = "";
+      for await (const chunk of response.body) {
+        res.write(chunk);
+        const lines = chunk.toString("utf8").split("\n").filter(Boolean);
+        for (const line of lines) {
+          try {
+            const data = JSON.parse(line);
+            streamedOutput += data?.message?.content || data?.response || "";
+          } catch {}
+        }
+      }
       res.end();
+      await persistToolRecord({
+        userId: req.user.id,
+        workspaceTool,
+        kind: workspaceTool,
+        title: prompt.split("\n")[0].slice(0, 120) || "AI conversation",
+        prompt,
+        instruction: String(req.body.system || ""),
+        modelUsed: String(req.body.model || runtimeDefaultModel),
+        latencyMs: Date.now() - started,
+        aiOutput: streamedOutput,
+        status: "completed"
+      });
     } else {
-      res.json(response);
+      const raw = await response.json();
+      const aiOutput = raw?.message?.content || raw?.response || raw?.content || "";
+      await persistToolRecord({
+        userId: req.user.id,
+        workspaceTool,
+        kind: workspaceTool,
+        title: prompt.split("\n")[0].slice(0, 120) || "AI conversation",
+        prompt,
+        instruction: String(req.body.system || ""),
+        modelUsed: String(req.body.model || runtimeDefaultModel),
+        latencyMs: Date.now() - started,
+        tokenUsage: raw?.eval_count != null ? { promptTokens: raw.prompt_eval_count, completionTokens: raw.eval_count } : {},
+        aiOutput,
+        status: "completed"
+      });
+      res.json(raw);
     }
   } catch (error) { next(error); }
 });
@@ -754,9 +830,15 @@ app.post("/api/web-search", decryptApiBody, async (req, res, next) => {
 
 app.post("/api/analyze", decryptApiBody, async (req, res, next) => {
   try {
-    const { text = "", instruction = "Analyze the following content.", model = runtimeDefaultModel } = req.body;
-    const cacheKey = crypto.createHash("sha256").update(`${model}\0${instruction}\0${text}`).digest("hex");
-    if (analyzeCache.has(cacheKey)) return res.json({ cached: true, ...analyzeCache.get(cacheKey) });
+    const { text = "", instruction = "Analyze the following content.", model = runtimeDefaultModel, preset = "", force = false } = req.body;
+    const workspaceTool = ["code", "document"].includes(req.body.workspaceTool) ? req.body.workspaceTool : "analyzer";
+    const started = Date.now();
+    const cacheKey = cacheHash({ userId: req.user.id, tool: workspaceTool, model, instruction: `${preset}\0${instruction}`, context: text });
+    if (!force) {
+      const cached = await cacheGet(`record_cache:${cacheKey}`);
+      if (cached) return res.json({ cached: true, ...cached });
+      if (analyzeCache.has(cacheKey)) return res.json({ cached: true, ...analyzeCache.get(cacheKey) });
+    }
     const response = await generate({
       model,
       stream: false,
@@ -771,10 +853,27 @@ app.post("/api/analyze", decryptApiBody, async (req, res, next) => {
       || (typeof raw?.message?.thinking === "string" ? raw.message.thinking : "")
       || "";
     const result = { ...raw, content, message: { ...(raw?.message || {}), content } };
+    await cacheSet(`record_cache:${cacheKey}`, result, 7 * 24 * 60 * 60);
     analyzeCache.set(cacheKey, result);
     if (analyzeCache.size > 100) analyzeCache.delete(analyzeCache.keys().next().value);
-    if (mongoose.connection.readyState === 1) await ToolRecord.create({ userId: req.user.id, kind: "analyzer", title: instruction.slice(0, 120), input: { text: text.slice(0, 6000), instruction, model }, output: result });
-    else memoryToolRecords.unshift({ id: crypto.randomUUID(), userId: String(req.user.id), kind: "analyzer", input: { text: text.slice(0, 6000), instruction, model }, output: result, createdAt: new Date() });
+    await persistToolRecord({
+      userId: req.user.id,
+      workspaceTool,
+      kind: workspaceTool,
+      title: instruction.split("\n")[0].slice(0, 120) || "AI analysis",
+      instruction,
+      preset,
+      prompt: text.slice(0, 6000),
+      additionalContext: text.slice(0, 6000),
+      modelUsed: model,
+      latencyMs: Date.now() - started,
+      aiOutput: content,
+      tags: preset ? [preset] : [],
+      cached: false,
+      input: { text: text.slice(0, 6000), instruction, model },
+      output: result,
+      status: "completed"
+    });
     res.json({ cached: false, ...result });
   } catch (error) { next(error); }
 });
@@ -788,26 +887,146 @@ app.get("/api/tool-records", async (req, res, next) => {
   } catch (error) { next(error); }
 });
 
+app.get("/api/records", async (req, res, next) => {
+  try {
+    const tool = String(req.query.tool || "all");
+    const search = String(req.query.q || "").trim();
+    const from = req.query.from ? new Date(String(req.query.from)) : null;
+    const to = req.query.to ? new Date(String(req.query.to)) : null;
+    let records;
+    if (mongoose.connection.readyState === 1) {
+      const filter = { userId: req.user.id };
+      if (tool !== "all") filter.workspaceTool = tool;
+      if (search) filter.$text = { $search: search };
+      if (from || to) filter.createdAt = {};
+      if (from && !Number.isNaN(from.getTime())) filter.createdAt.$gte = from;
+      if (to && !Number.isNaN(to.getTime())) {
+        const end = new Date(to); end.setHours(23, 59, 59, 999); filter.createdAt.$lte = end;
+      }
+      records = await ToolRecord.find(filter).sort({ createdAt: -1 }).limit(500).lean();
+    } else {
+      records = memoryToolRecords.filter((item) => item.userId === String(req.user.id));
+      if (tool !== "all") records = records.filter((item) => item.workspaceTool === tool);
+      if (search) {
+        const needle = search.toLowerCase();
+        records = records.filter((item) => [item.title, item.instruction, item.prompt, item.extractedText, JSON.stringify(item.aiOutput)].join(" ").toLowerCase().includes(needle));
+      }
+    }
+    res.json(records);
+  } catch (error) { next(error); }
+});
+
+app.get("/api/records/:id", async (req, res, next) => {
+  try {
+    const record = mongoose.connection.readyState === 1
+      ? await ToolRecord.findOne({ _id: req.params.id, userId: req.user.id }).lean()
+      : memoryToolRecords.find((item) => (item.id === req.params.id || item._id === req.params.id) && item.userId === String(req.user.id));
+    if (!record) return res.status(404).json({ error: "Saved record not found" });
+    res.json(record);
+  } catch (error) { next(error); }
+});
+
+app.patch("/api/records/:id", decryptApiBody, async (req, res, next) => {
+  try {
+    const updates = {};
+    if (typeof req.body.title === "string") updates.title = req.body.title.slice(0, 240);
+    if (Array.isArray(req.body.tags)) updates.tags = req.body.tags.slice(0, 30).map((tag) => String(tag).slice(0, 50));
+    let record;
+    if (mongoose.connection.readyState === 1) {
+      record = await ToolRecord.findOneAndUpdate({ _id: req.params.id, userId: req.user.id }, updates, { new: true }).lean();
+    } else {
+      const index = memoryToolRecords.findIndex((item) => (item.id === req.params.id || item._id === req.params.id) && item.userId === String(req.user.id));
+      if (index >= 0) memoryToolRecords[index] = { ...memoryToolRecords[index], ...updates, updatedAt: new Date() };
+      record = memoryToolRecords[index];
+    }
+    if (!record) return res.status(404).json({ error: "Saved record not found" });
+    res.json(record);
+  } catch (error) { next(error); }
+});
+
+app.delete("/api/records/:id", async (req, res, next) => {
+  try {
+    let record;
+    if (mongoose.connection.readyState === 1) record = await ToolRecord.findOneAndDelete({ _id: req.params.id, userId: req.user.id }).lean();
+    else {
+      const index = memoryToolRecords.findIndex((item) => (item.id === req.params.id || item._id === req.params.id) && item.userId === String(req.user.id));
+      if (index >= 0) record = memoryToolRecords.splice(index, 1)[0];
+    }
+    if (!record) return res.status(404).json({ error: "Saved record not found" });
+    for (const file of record.files || []) {
+      if (file.storagePath && fs.existsSync(file.storagePath)) fs.unlinkSync(file.storagePath);
+    }
+    res.status(204).end();
+  } catch (error) { next(error); }
+});
+
+app.get("/api/records/file/:name", async (req, res, next) => {
+  try {
+    const name = path.basename(req.params.name);
+    const allRecords = mongoose.connection.readyState === 1
+      ? await ToolRecord.find({ userId: req.user.id, "files.storagePath": { $exists: true } }).lean()
+      : memoryToolRecords.filter((item) => item.userId === String(req.user.id));
+    const file = allRecords.flatMap((record) => record.files || []).find((item) => path.basename(item.storagePath || "") === name);
+    if (!file || !file.storagePath || !fs.existsSync(file.storagePath)) return res.status(404).json({ error: "Saved file not found" });
+    res.setHeader("Content-Type", file.mimeType || "application/octet-stream");
+    res.setHeader("Cache-Control", "private, max-age=3600");
+    res.sendFile(file.storagePath);
+  } catch (error) { next(error); }
+});
+
 app.post("/api/ocr", upload.array("files", 10), async (req, res, next) => {
   try {
-    const documents = [];
-    for (const file of req.files || []) {
-      let text = "";
-      if (file.mimetype === "application/pdf") text = (await pdfParse(file.buffer)).text;
-      else {
-        text = await recognizeImage(file.buffer);
-      }
-      documents.push({ name: file.originalname, text });
+    const started = Date.now();
+    const model = String(req.body.model || "tesseract-eng");
+    const fileHashes = (req.files || []).map((file) => crypto.createHash("sha256").update(file.buffer).digest("hex"));
+    const force = String(req.body.force || "") === "true";
+    const cacheKey = cacheHash({ userId: req.user.id, tool: "ocr", model, instruction: "ocr-extraction", context: "", fileHashes });
+    if (!force) {
+      const cached = await cacheGet(`record_cache:${cacheKey}`);
+      if (cached) return res.json({ ...cached, cached: true });
     }
-    if (mongoose.connection.readyState === 1) await ToolRecord.create({ userId: req.user.id, kind: "ocr", title: "OCR scan", input: { filenames: documents.map((item) => item.name) }, output: { documents } });
-    else memoryToolRecords.unshift({ id: crypto.randomUUID(), userId: String(req.user.id), kind: "ocr", input: { filenames: documents.map((item) => item.name) }, output: { documents }, createdAt: new Date() });
-    res.json(documents);
+    const queueKey = `ai_queue:ocr:${req.user.id}`;
+    const acquired = await acquireSemaphore(queueKey, 300);
+    if (!acquired) return res.status(429).json({ error: "Another OCR or image analysis run is active. Please try again shortly." });
+    const documents = [];
+    try {
+      for (const file of req.files || []) {
+        let text = "";
+        if (file.mimetype === "application/pdf") text = (await pdfParse(file.buffer)).text;
+        else text = await recognizeImage(file.buffer);
+        documents.push({ name: file.originalname, text });
+      }
+    } finally {
+      await releaseSemaphore(queueKey);
+    }
+    const files = saveRecordFiles(req.files || []);
+    const extractedText = documents.map((item) => `## ${item.name}\n${item.text}`).join("\n\n");
+    await cacheSet(`record_cache:${cacheKey}`, { documents, extractedText }, 24 * 60 * 60);
+    await persistToolRecord({
+      userId: req.user.id,
+      workspaceTool: "ocr",
+      kind: "ocr",
+      title: documents[0]?.name ? `OCR - ${documents[0].name}` : "OCR scan",
+      files,
+      instruction: "Extract text from uploaded documents",
+      preset: "OCR extraction",
+      modelUsed: model,
+      latencyMs: Date.now() - started,
+      extractedText,
+      aiOutput: documents,
+      tags: ["ocr"],
+      status: "completed"
+    });
+    res.json({ documents, extractedText, cached: false });
   } catch (error) { next(error); }
 });
 
 app.post("/api/analyze-files", upload.array("files", 10), async (req, res, next) => {
   try {
+    const started = Date.now();
     const instruction = String(req.body.instruction || "Analyze this content and provide key points and recommendations.");
+    const preset = String(req.body.preset || "");
+    const force = String(req.body.force || "") === "true";
     let model = String(req.body.model || runtimeDefaultModel);
     const text = String(req.body.text || "");
     const extracted = await Promise.all((req.files || []).map(async (file) => ({
@@ -833,8 +1052,18 @@ app.post("/api/analyze-files", upload.array("files", 10), async (req, res, next)
         // The requested model may still support images; let Ollama validate the payload.
       }
     }
-    const cacheKey = crypto.createHash("sha256").update(`${model}\0${instruction}\0${text}\0${combinedText}`).digest("hex");
-    if (analyzeFilesCache.has(cacheKey)) return res.json({ cached: true, ...analyzeFilesCache.get(cacheKey), extracted: extractedBlocks });
+    const fileHashes = (req.files || []).map((file) => crypto.createHash("sha256").update(file.buffer).digest("hex"));
+    const cacheKey = cacheHash({ userId: req.user.id, tool: "analyzer", model, instruction: `${preset}\0${instruction}`, context: `${text}\0${combinedText}`, fileHashes });
+    if (!force) {
+      const redisCached = await cacheGet(`record_cache:${cacheKey}`);
+      if (redisCached) return res.json({ ...redisCached, cached: true, extracted: extractedBlocks });
+      if (analyzeFilesCache.has(cacheKey)) return res.json({ cached: true, ...analyzeFilesCache.get(cacheKey), extracted: extractedBlocks });
+    }
+    const queueKey = `ai_queue:analyzer:${req.user.id}`;
+    const acquired = await acquireSemaphore(queueKey, 300);
+    if (!acquired) return res.status(429).json({ error: "Another image analysis run is active. Please try again shortly." });
+    let result;
+    try {
     const payload = {
       model,
       stream: false,
@@ -842,7 +1071,7 @@ app.post("/api/analyze-files", upload.array("files", 10), async (req, res, next)
       options: { temperature: 0.15, num_predict: 900, top_p: 0.9, num_ctx: 4096 },
       messages: [{
         role: "user",
-        content: `User instruction:\n${instruction}\n\nInspect the uploaded image(s) directly. If the uploads are images or screenshots, first identify the document/item shown (for example: "Passport", "Bank statement", "Stock chart", "Screenshot of <app>", or "Unknown image"). Start the response with that identification on the first line as "Type: ...". Then provide instruction-relevant details from what you can see. Prefer concise, evidence-based findings over generic filler. Separate observed facts from interpretations and state uncertainty. Do not invent details that are not visible or provided by OCR.\n\nUploaded file and OCR context:\n${combinedText}`,
+        content: `Current date/time: ${new Date().toISOString()} (${Intl.DateTimeFormat().resolvedOptions().timeZone}).\n\nUser instruction:\n${instruction}\n\nInspect the uploaded image(s) directly. If the uploads are images or screenshots, first identify the document/item shown (for example: "Passport", "Bank statement", "Stock chart", "Screenshot of <app>", or "Unknown image"). Start the response with that identification on the first line as "Type: ...". Then separate sections: "Observed Facts" and "Recommendations". Explain when visible data is historical or when live market/stock data is unavailable; never guess current prices or market values.\n\nPrefer concise, evidence-based findings over generic filler. Separate observed facts from interpretations and state uncertainty. Do not invent details that are not visible or provided by OCR.\n\nUploaded file and OCR context:\n${combinedText}`,
         ...(imageFiles.length ? { images: imageFiles.map((file) => file.buffer.toString("base64")) } : {})
       }]
     };
@@ -860,9 +1089,33 @@ app.post("/api/analyze-files", upload.array("files", 10), async (req, res, next)
     }
     const raw = await response.json();
     const content = raw?.message?.content || raw?.response || raw?.content || "";
-    const result = { ...raw, content, message: { ...(raw?.message || {}), content }, extracted: extractedBlocks };
+    result = { ...raw, content, message: { ...(raw?.message || {}), content }, extracted: extractedBlocks };
+    } finally {
+      await releaseSemaphore(queueKey);
+    }
+    await cacheSet(`record_cache:${cacheKey}`, result, 7 * 24 * 60 * 60);
     analyzeFilesCache.set(cacheKey, result);
     if (analyzeFilesCache.size > 50) analyzeFilesCache.delete(analyzeFilesCache.keys().next().value);
+    const files = saveRecordFiles(req.files || []);
+    await persistToolRecord({
+      userId: req.user.id,
+      workspaceTool: "analyzer",
+      kind: "analyzer",
+      title: String(req.files?.[0]?.originalname || instruction.split("\n")[0]).slice(0, 120),
+      files,
+      instruction,
+      preset,
+      additionalContext: text,
+      prompt: text,
+      modelUsed: model,
+      latencyMs: Date.now() - started,
+      tokenUsage: result?.eval_count != null ? { promptTokens: result.prompt_eval_count, completionTokens: result.eval_count } : {},
+      extractedText: extractedBlocks.join("\n\n"),
+      aiOutput: result.content,
+      tags: preset ? [preset] : [],
+      cached: false,
+      status: "completed"
+    });
     res.json({ cached: false, ...result });
   } catch (error) { next(error); }
 });
@@ -993,6 +1246,18 @@ app.post("/api/documents", upload.array("files", 20), async (req, res, next) => 
       };
       index.push(item);
       created.push(item);
+      await persistToolRecord({
+        userId: req.user.id,
+        workspaceTool: "document",
+        kind: "document",
+        title: file.originalname,
+        files: saveRecordFiles([file]),
+        instruction: "Document Intelligence upload",
+        extractedText: text,
+        aiOutput: "",
+        tags: ["document"],
+        status: "completed"
+      });
     }
     writeDocumentIndex(index);
     res.status(201).json(created);

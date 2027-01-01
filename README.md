@@ -89,6 +89,129 @@ Enable **Always-on Jarvis** under Settings to use the “Hey Jarvis” wake phra
 | Telemetry | systeminformation |
 | Monorepo/workspaces | npm workspaces with concurrently |
 
+## Unified saved records and history
+
+LocalAI Studio stores completed and processing work from the AI Analyzer, OCR Scanner, Document Intelligence, AI Chat, and Code Assistant in one user-scoped records database.
+
+Every record contains:
+
+- `userId` and `workspaceTool` (`analyzer`, `ocr`, `document`, `chat`, or `code`)
+- an editable `title`, `instruction`, `prompt`, `preset`, and `additionalContext`
+- saved file metadata: original name, MIME type, byte size, storage path, thumbnail URL, and SHA-256 digest
+- `modelUsed`, `latencyMs`, and token usage when Ollama provides it
+- OCR `extractedText`, Markdown/JSON `aiOutput`, tags, status, cache state, `createdAt`, and `updatedAt`
+
+Saved records are available in the **Saved Records** drawer in AI Analyzer and OCR Scanner, and in Storage Explorer. The drawer supports keyword and date filters, tool filters, reloading/re-running work, copy, Markdown export, JSON export, and deletion. Uploaded files are stored locally under `data/records` and are served only to the authenticated owner.
+
+### Record database schema
+
+The MongoDB `ToolRecord` model is user-scoped and indexed by:
+
+- `userId`
+- `workspaceTool + createdAt`
+- full-text title, instruction, prompt, extracted text, and tags
+
+When MongoDB is unavailable, the backend uses an isolated in-memory fallback so record operations continue for the active process.
+
+### Record API routes
+
+All record routes require authentication and use the existing AES-256-GCM API envelope:
+
+| Route | Purpose |
+|---|---|
+| `GET /api/records` | Search/filter records by tool, date, or keyword |
+| `GET /api/records/:id` | Re-open one record |
+| `PATCH /api/records/:id` | Edit title and tags |
+| `DELETE /api/records/:id` | Delete a record and its saved files |
+| `GET /api/records/file/:name` | Return an owner-scoped saved file preview |
+| `POST /api/analyze-files` | Run and persist AI Analyzer work |
+| `POST /api/ocr` | Run and persist OCR Scanner work |
+| `POST /api/analyze` | Run and persist analyzer, document, or code work |
+| `POST /api/chat` | Run and persist chat or code conversation output |
+
+## Redis caching and queue control
+
+Redis is an optional accelerator. If it cannot connect, LocalAI Studio automatically falls back to a bounded in-process cache and continues normally.
+
+Start Redis locally with Docker:
+
+```powershell
+docker compose up -d redis
+```
+
+Or set `REDIS_URL=redis://host:6379` in `backend/.env`. The default is `redis://127.0.0.1:6379`.
+
+### Redis runtime status
+
+The Redis container is configured as `redis:7-alpine`, stores persistent data in the `redis_data` Docker volume, and listens on port `6379`.
+
+Verify Redis from PowerShell:
+
+```powershell
+docker compose ps redis
+docker exec my-llm-redis-1 redis-cli ping
+docker exec my-llm-redis-1 redis-cli dbsize
+docker exec my-llm-redis-1 redis-cli info server
+```
+
+Expected status:
+
+```text
+Container my-llm-redis-1 ... Running
+PONG
+redis_version 7.x
+tcp_port 6379
+```
+
+Backend status is available at `GET /api/health`; the JSON health response includes `"redis":"ready"` when Redis is connected. If Redis is offline, this value becomes `"disabled"` or falls back to the in-process cache implementation during reconnect attempts.
+
+### How Redis affects AI processing
+
+Redis does not replace Ollama or generate model answers. It sits between repeated requests and Ollama to reduce duplicate work:
+
+1. The backend receives an AI Analyzer or OCR request.
+2. It creates a SHA-256 digest containing the authenticated user, tool, model, preset/instruction, context, and file hashes.
+3. Redis is queried for `record_cache:<digest>`.
+4. On a cache hit, the previously generated result is returned immediately and marked `Cached`.
+5. On a cache miss, the backend acquires a short-lived user/tool semaphore, runs OCR or sends the request to Ollama, stores the result with TTL, persists the record in MongoDB, and releases the semaphore.
+
+This improves repeat behavior in several ways:
+
+- **Latency:** A repeat image/document run can skip Ollama inference and Tesseract/OCR work entirely. Responses return from memory instead of waiting for model generation.
+- **RAM pressure:** Duplicate work is eliminated, and simultaneous image/OCR jobs are serialized per user/tool rather than all starting at once.
+- **Ollama stability:** The queue guard prevents a burst of desktop/mobile requests from overlapping the same expensive local-model work.
+- **Consistency:** The exact cached response is tied to its model, instruction, additional context, and uploaded file hashes.
+- **Storage:** Records remain durable in MongoDB after a cache hit or fresh run.
+
+Redis cache hits do not improve a brand-new prompt or a unique document. They also do not change the quality of the first answer: Ollama or Tesseract determines that answer before Redis stores it. Cache hits can improve speed for exact repeats, while a new model, different instruction/context, or changed file produces a fresh cache key and a fresh AI run.
+
+Check **Force re-run** in AI Analyzer or OCR Scanner to intentionally bypass Redis and the local cache. This is useful when testing a changed model, refreshing a chart, or requesting a new result.
+
+### Cache hit versus fresh run
+
+| Behavior | First run / cache miss | Repeat exact run / cache hit |
+|---|---|---|
+| Tesseract/OCR | Extracted locally | Skipped |
+| Ollama vision/text inference | Runs once | Skipped |
+| Response source | Fresh model output | Redis exact-result cache |
+| UI badge | No cache badge | `Cached` |
+| Persistent record | Saved automatically | Reopened or reused, not duplicated as an inference |
+| RAM/Ollama concurrency | Queue/semaphore reserved | No queue reservation needed |
+
+The implementation also keeps a bounded in-process fallback cache of up to 200 entries if Redis is unavailable. This fallback is process-local and is lost when the backend restarts; Redis provides shared, persistent acceleration across backend restarts and clients.
+
+### Redis key strategy
+
+| Key | TTL / behavior |
+|---|---|
+| `record_cache:<sha256>` | Exact AI/ OCR result cache; 24 hours for OCR and 7 days for AI |
+| `ai_queue:analyzer:<userId>` | Short-lived analyzer semaphore; normally released immediately |
+| `ai_queue:ocr:<userId>` | Short-lived OCR semaphore; normally released immediately |
+
+The exact cache digest is derived from the authenticated user ID, tool, model, instruction/preset, context, and every uploaded file SHA-256 hash. A repeat run returns the saved AI result with a **Cached** badge. Check **Force re-run** in AI Analyzer or OCR Scanner to bypass the cache and calculate a fresh response.
+
+Redis can also cache profiles, recent conversation lists, active model metadata, and other short-lived data; cache writes invalidate the related user/model keys. The upload queue is bounded per tool and user so concurrent desktop/mobile requests do not start unbounded OCR or vision work.
+
 ## Repository layout
 
 ```text
@@ -136,6 +259,12 @@ From the repository root:
 npm install
 Copy-Item backend/.env.example backend/.env
 npm run dev
+```
+
+Optional Redis acceleration:
+
+```powershell
+docker compose up -d redis
 ```
 
 Open:

@@ -1509,3 +1509,45 @@ section:has(.vault-layout) { max-width:none!important;width:100%; }
   .auth-card { padding:24px 18px; }
   .camera-actions { gap:8px; }
 }
+
+.heading-actions { display:flex;align-items:center;gap:10px; }
+.secondary-button { display:inline-flex;align-items:center;gap:7px;text-decoration:none; }
+.cached-badge { display:inline-flex;margin-left:8px;padding:3px 7px;border-radius:999px;background:#1f6f62;color:#d9fff5;font-size:10px;vertical-align:middle; }
+.force-run { display:flex!important;grid-template-columns:auto 1fr!important;align-items:center;width:max-content!important;gap:8px!important;font-size:12px!important;color:var(--muted)!important; }
+.force-run input { width:auto!important;margin:0; }
+.records-drawer { position:fixed;z-index:80;right:18px;top:82px;bottom:18px;width:min(920px,calc(100vw - 36px));display:grid;grid-template-rows:auto auto 1fr;border:1px solid var(--border);border-radius:18px;background:var(--surface-raised);box-shadow:0 24px 80px rgba(0,0,0,.45);overflow:hidden; }
+.records-drawer-head { height:72px;padding:14px 18px;display:flex;align-items:center;justify-content:space-between;border-bottom:1px solid var(--border); }
+.records-drawer-head p { margin:0 0 3px;text-transform:uppercase;color:var(--muted);font-size:10px;letter-spacing:.08em; }
+.records-drawer-head h2 { margin:0;font-size:18px; }
+.records-drawer-head button { width:36px;height:36px;padding:0!important;justify-content:center;background:var(--surface-soft)!important;color:var(--text)!important; }
+.records-filters { display:grid;grid-template-columns:minmax(220px,1fr) 150px auto;gap:8px;padding:10px 18px;border-bottom:1px solid var(--border); }
+.records-filters label { display:flex;align-items:center;gap:7px;padding:0 9px;border:1px solid var(--border);border-radius:8px;background:var(--surface); }
+.records-filters label input { flex:1;border:0!important;background:transparent!important;outline:0;height:36px; }
+.records-filters select,.records-date-filters input { height:38px;border:1px solid var(--border);border-radius:8px;background:var(--surface);padding:0 8px; }
+.records-date-filters { display:flex;gap:6px; }
+.records-content { min-height:0;display:grid;grid-template-columns:300px 1fr; }
+.records-list { overflow:auto;border-right:1px solid var(--border);padding:8px; }
+.records-list>button { width:100%;justify-content:flex-start;text-align:left;align-items:flex-start;padding:8px;background:transparent!important;color:var(--text)!important;border:1px solid transparent!important; }
+.records-list>button:hover,.records-list>button.selected { background:var(--surface-soft)!important;border-color:var(--border)!important; }
+.records-list>button>span:last-child { display:grid;gap:4px;min-width:0; }
+.records-list>button b { overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:12px; }
+.records-list>button small { color:var(--muted);font-size:10px; }
+.record-icon { width:30px;height:30px;flex:0 0 30px;display:grid;place-items:center;border-radius:8px;background:var(--surface-soft);color:var(--accent)!important; }
+.records-empty { color:var(--muted);padding:12px;font-size:12px; }
+.records-detail { min-width:0;overflow:auto;padding:16px; }
+.records-detail-head { display:flex;justify-content:space-between;margin-bottom:10px; }
+.records-detail-head div { display:grid;gap:5px; }
+.records-detail-head small { display:flex;align-items:center;gap:5px;color:var(--muted); }
+.records-detail label { display:grid;gap:6px;margin-top:10px;color:var(--muted);font-size:11px; }
+.records-detail pre { max-height:220px;overflow:auto;margin:0;padding:10px;border:1px solid var(--border);border-radius:8px;background:var(--surface);color:var(--text);white-space:pre-wrap;overflow-wrap:anywhere;font-size:12px; }
+.records-preview { max-width:220px;max-height:180px;object-fit:contain;border:1px solid var(--border);border-radius:8px; }
+.records-actions { display:flex;flex-wrap:wrap;gap:7px;margin-top:12px; }
+.records-actions button { background:var(--surface-soft)!important;color:var(--text)!important;border:1px solid var(--border)!important;font-size:11px; }
+.records-actions .danger { margin-left:auto;color:#ff9a9a!important; }
+@media(max-width:760px){
+  .records-drawer { right:8px;left:8px;top:72px;bottom:8px;width:auto; }
+  .records-filters { grid-template-columns:1fr 130px; }
+  .records-date-filters { grid-column:1/-1; }
+  .records-content { grid-template-columns:1fr; }
+  .records-list { max-height:260px;border-right:0;border-bottom:1px solid var(--border); }
+}

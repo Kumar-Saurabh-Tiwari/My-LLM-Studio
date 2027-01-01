@@ -1,4 +1,5 @@
 import { FormEvent, useEffect, useState } from "react";
+import RecordsDrawer from "../components/RecordsDrawer";
 import { CheckCircle2, Download, FileImage, FileText, FolderOpen, LoaderCircle, Maximize2, Minimize2, ScanLine, Search, Sparkles, Trash2, UploadCloud, WandSparkles, X } from "lucide-react";
 
 export default function Workspaces({ kind }: { kind: string }) {
@@ -12,6 +13,9 @@ export default function Workspaces({ kind }: { kind: string }) {
   const [selectedIndex, setSelectedIndex] = useState(0);
   const [runPhase, setRunPhase] = useState("Preparing analysis");
   const [runProgress, setRunProgress] = useState(0);
+  const [recordsOpen, setRecordsOpen] = useState(false);
+  const [cachedResult, setCachedResult] = useState(false);
+  const [forceRun, setForceRun] = useState(false);
 
   useEffect(() => {
     const urls = files.map((file) => file.type.startsWith("image/") ? URL.createObjectURL(file) : "");
@@ -28,7 +32,7 @@ export default function Workspaces({ kind }: { kind: string }) {
   };
 
   const run = async (event: FormEvent) => {
-    event.preventDefault(); setBusy(true); setResult("");
+    event.preventDefault(); setBusy(true); setResult(""); setCachedResult(false);
     setRunPhase(files.length ? "Reading uploaded files" : "Preparing local context");
     setRunProgress(8);
     const started = Date.now();
@@ -43,22 +47,28 @@ export default function Workspaces({ kind }: { kind: string }) {
         for (const file of files) form.append("files", file);
         form.append("text", text);
         form.append("instruction", instruction);
+        form.append("preset", instruction.slice(0, 80));
+        form.append("force", String(forceRun));
         const response = await fetch("/api/analyze-files", { method: "POST", body: form });
         if (!response.ok) throw new Error(await response.text());
         const data = await response.json();
         const content = data.message?.content || data.content || data.response || JSON.stringify(data, null, 2);
+        setCachedResult(Boolean(data.cached));
         setRunProgress(100);
         setRunPhase("Analysis complete");
         setResult(content);
       } else if (kind === "OCR Scanner" && files.length) {
         const form = new FormData();
         for (const file of files) form.append("files", file);
+        form.append("force", String(forceRun));
         const response = await fetch("/api/ocr", { method: "POST", body: form });
         if (!response.ok) throw new Error(await response.text());
-        const documents = await response.json() as Array<{ name: string; text: string }>;
+        const payload = await response.json() as { documents?: Array<{ name: string; text: string }> } | Array<{ name: string; text: string }>;
+        const documents = Array.isArray(payload) ? payload : payload.documents || [];
+        setCachedResult(!Array.isArray(payload) && Boolean((payload as { cached?: boolean }).cached));
         setResult(documents.map((document) => `## ${document.name}\n\n${document.text}`).join("\n\n"));
       } else {
-        const response = await fetch("/api/analyze", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ text, instruction }) });
+        const response = await fetch("/api/analyze", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ text, instruction, workspaceTool: kind === "Code Assistant" ? "code" : "analyzer", force: forceRun }) });
         if (!response.ok) throw new Error(await response.text());
         const data = await response.json();
         setResult(data.message?.content || data.response || JSON.stringify(data, null, 2));
@@ -81,7 +91,7 @@ export default function Workspaces({ kind }: { kind: string }) {
       ["Business review", "Review this content for business relevance. Identify opportunities, risks, assumptions, key metrics, decisions required and concrete next actions."]
     ];
     return <section className="analyzer-page">
-      <div className="page-heading"><div><p>Local AI workspace</p><h1>AI Analyzer</h1></div><span className="live">● Local analysis</span></div>
+      <div className="page-heading"><div><p>Local AI workspace</p><h1>AI Analyzer</h1></div><div className="heading-actions"><button type="button" className="secondary-button" onClick={() => setRecordsOpen(true)}>Saved Records</button><span className="live">● Local analysis</span></div></div>
       <form className="analyzer-layout" onSubmit={run}>
         <div className="analyzer-input-column">
           <div className={`analyzer-dropzone ${dragging ? "dragging" : ""}`} onDragOver={(event) => { event.preventDefault(); setDragging(true); }} onDragLeave={() => setDragging(false)} onDrop={(event) => { event.preventDefault(); setDragging(false); addFiles(event.dataTransfer.files); }}>
@@ -109,6 +119,7 @@ export default function Workspaces({ kind }: { kind: string }) {
           <div className="instruction-presets">{instructionPresets.map(([label, preset]) => <button type="button" key={label} onClick={() => setInstruction(preset)}>{label}</button>)}</div>
           <label>Additional context<textarea className="analyzer-context" value={text} onChange={(event) => setText(event.target.value)} placeholder="Ask a question or add context (for example: compare these charts or explain the numbers)." /></label>
           <p className="analyzer-note">Images are inspected directly by a local vision model with OCR assistance; PDFs and text files are processed locally. The app does not fetch live stock prices or provide financial advice.</p>
+          <label className="force-run"><input type="checkbox" checked={forceRun} onChange={(event) => setForceRun(event.target.checked)} /> Force re-run instead of using cache</label>
           <button className="analyzer-run" disabled={busy || (!files.length && !text.trim())}>{busy ? "Analyzing..." : "Run with local model"}</button>
         </div>
       </form>
@@ -117,13 +128,14 @@ export default function Workspaces({ kind }: { kind: string }) {
         <div className="analyzer-processing-core"><Sparkles size={24}/><i/></div>
         <div className="analyzer-processing-copy"><span>Local AI processing</span><b>{runPhase}</b><small>Collecting details according to the instruction</small><div><i><em style={{ width: `${runProgress}%` }}/></i><b>{runProgress}%</b></div></div>
       </div>}
-      {result && <article className="card analyzer-result"><h2>Analysis result</h2><pre>{result}</pre></article>}
+      {result && <article className="card analyzer-result"><h2>Analysis result {cachedResult && <span className="cached-badge">Cached</span>}</h2><pre>{result}</pre></article>}
+      <RecordsDrawer open={recordsOpen} onClose={() => setRecordsOpen(false)} initialTool="analyzer" onReload={(record) => { setInstruction(record.instruction || record.prompt || instruction); setText(record.additionalContext || record.prompt || ""); setRecordsOpen(false); setForceRun(true); }} />
     </section>;
   }
 
   if (kind === "OCR Scanner") {
     return <section className="ocr-page">
-      <div className="page-heading"><div><p>Document intelligence</p><h1>OCR Scanner</h1></div><span className="live">● Local engine</span></div>
+      <div className="page-heading"><div><p>Document intelligence</p><h1>OCR Scanner</h1></div><div className="heading-actions"><button type="button" className="secondary-button" onClick={() => setRecordsOpen(true)}>Saved Records</button><span className="live">● Local engine</span></div></div>
       <form className="ocr-layout" onSubmit={run}>
         <div className="ocr-upload-column">
           <label className={`ocr-dropzone ${dragging ? "dragging" : ""} ${busy ? "scanning" : ""}`} onDragOver={(event) => { event.preventDefault(); setDragging(true); }} onDragLeave={() => setDragging(false)} onDrop={(event) => { event.preventDefault(); setDragging(false); addFiles(event.dataTransfer.files); }}>
@@ -143,16 +155,19 @@ export default function Workspaces({ kind }: { kind: string }) {
               {busy ? <LoaderCircle className="spin" size={18}/> : <span className="icon-button" role="button" aria-label={`Remove ${file.name}`} onClick={(event) => { event.stopPropagation(); setFiles((current) => current.filter((_, i) => i !== index)); }}><X size={16}/></span>}
             </button>)}
           </div>
+          <label className="force-run"><input type="checkbox" checked={forceRun} onChange={(event) => setForceRun(event.target.checked)} /> Force re-run instead of using cache</label>
           <button className="ocr-run" disabled={!files.length || busy}>{busy ? <><LoaderCircle className="spin" size={18}/>Scanning...</> : <><ScanLine size={18}/>Extract text</>}</button>
         </div>
       </form>
-      {result && <article className="card ocr-result"><div className="ocr-result-heading"><div><p>Extraction complete</p><h2>Extracted text</h2></div><button type="button" className="secondary-button" onClick={() => navigator.clipboard.writeText(result)}>Copy text</button></div><pre>{result}</pre></article>}
+      {result && <article className="card ocr-result"><div className="ocr-result-heading"><div><p>Extraction complete</p><h2>Extracted text {cachedResult && <span className="cached-badge">Cached</span>}</h2></div><button type="button" className="secondary-button" onClick={() => navigator.clipboard.writeText(result)}>Copy text</button></div><pre>{result}</pre></article>}
+      <RecordsDrawer open={recordsOpen} onClose={() => setRecordsOpen(false)} initialTool="ocr" onReload={(record) => { setText(record.extractedText || record.prompt || ""); setInstruction(record.instruction || "Extract text from uploaded documents"); setRecordsOpen(false); setForceRun(true); }} />
     </section>;
   }
 
-  return <section><div className="page-heading"><div><p>Local AI workspace</p><h1>{kind}</h1></div></div>
+  return <section><div className="page-heading"><div><p>Local AI workspace</p><h1>{kind}</h1></div><button type="button" className="secondary-button" onClick={() => setRecordsOpen(true)}>Saved Records</button></div>
     <form className="workspace" onSubmit={run}><label>Instruction<textarea value={instruction} onChange={(event) => setInstruction(event.target.value)} /></label><label>{kind === "Code Assistant" ? "Source code" : "Input"}<textarea className="large" value={text} onChange={(event) => setText(event.target.value)} /></label><button disabled={busy}>{busy ? "Working..." : "Run with local model"}</button></form>
     {result && <article className="card result"><h2>Result</h2><pre>{result}</pre></article>}
+    <RecordsDrawer open={recordsOpen} onClose={() => setRecordsOpen(false)} initialTool={kind === "Code Assistant" ? "code" : "all"} onReload={(record) => { setInstruction(record.instruction || instruction); setText(record.prompt || record.additionalContext || ""); setRecordsOpen(false); }} />
   </section>;
 }
 
@@ -261,7 +276,7 @@ function DocumentVault() {
     try {
       await new Promise((resolve) => window.setTimeout(resolve, 120));
       setAiState("Preparing local context"); setAiProgress(24);
-      const response = await fetch("/api/analyze", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ text: selected.text.slice(0, 6000), instruction }) });
+      const response = await fetch("/api/analyze", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ text: selected.text.slice(0, 6000), instruction, workspaceTool: "document" }) });
       if (!response.ok) throw new Error(await response.text());
       setAiState("Local model is thinking"); setAiProgress(38);
       const data = await response.json();

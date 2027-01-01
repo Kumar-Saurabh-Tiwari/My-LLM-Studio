@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { ArrowLeft, ArrowRight, ArrowUp, Download, FileText, Film, Folder, HardDrive, Image as ImageIcon, LayoutGrid, List, LoaderCircle, Monitor, Music2, ShieldAlert, X } from "lucide-react";
+import RecordsDrawer from "../components/RecordsDrawer";
 
 type StorageDrive = { name: string; path: string };
 type QuickAccessFolder = { name: string; path: string; icon: string };
@@ -69,6 +70,7 @@ export default function Storage() {
   const [error, setError] = useState("");
   const [previewError, setPreviewError] = useState("");
   const [viewMode, setViewMode] = useState<"grid" | "list">("grid");
+  const [recordsOpen, setRecordsOpen] = useState(false);
   const currentPathRef = useRef(currentPath);
   currentPathRef.current = currentPath;
 
@@ -197,7 +199,7 @@ export default function Storage() {
   });
 
   return <section className="storage-page">
-    <div className="page-heading"><div><p>Read-only file access</p><h1>Storage Explorer</h1></div></div>
+    <div className="page-heading"><div><p>Read-only file access</p><h1>Storage Explorer</h1></div><button type="button" className="secondary-button" onClick={() => setRecordsOpen(true)}>Saved Records</button></div>
     <div className="storage-security-note"><ShieldAlert size={16}/><p>Shared with devices on this network. Use only on a trusted network.</p></div>
     <div className="storage-quick-access">
       <div className="storage-quick-heading"><b>Quick access</b><span>Open a common folder directly</span></div>
@@ -267,5 +269,6 @@ export default function Storage() {
         </article>
       </div>}
     </div>
+    <RecordsDrawer open={recordsOpen} onClose={() => setRecordsOpen(false)} initialTool="all" />
   </section>;
 }

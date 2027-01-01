@@ -3,6 +3,7 @@ import type { CSSProperties } from "react";
 import { Activity, Cpu, Gauge, HardDrive, Layers3, MemoryStick, MonitorCog, Network, Server, Thermometer, Zap } from "lucide-react";
 import { Area, AreaChart, Bar, BarChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import { api } from "../api";
+import { NavLink } from "react-router-dom";
 import { useLiveTelemetry } from "../telemetry";
 
 type DashboardData = {
@@ -107,7 +108,7 @@ export default function Dashboard() {
   ] as const;
   return (
     <section className="dashboard-page">
-      <div className="page-heading"><div><p>Overview</p><h1>System Dashboard</h1></div><span className="live"><i /> Live · 5s refresh</span></div>
+      <div className="page-heading"><div><p>Overview</p><h1>System Dashboard</h1></div><div className="heading-actions"><NavLink className="secondary-button" to="/storage">Saved Records</NavLink><span className="live"><i /> Live · 5s refresh</span></div></div>
       <div className="stat-grid">{cards.map(([label, value, Icon], index) => <article className="card stat animated-card" style={{ "--glow-delay": `${index * -1.37}s`, "--glow-duration": `${5.8 + (index % 3) * 1.1}s` } as CSSProperties} key={label}><div className="card-edge-light" aria-hidden="true"/><div className="stat-icon"><Icon size={20}/></div><div><span>{label}</span><b>{value}</b></div></article>)}</div>
       <div className="system-pulse-strip">
         <div><span>HOST</span><b>{data.resources.host?.hostname || data.resources.host?.model || "Local system"}</b></div>

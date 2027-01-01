@@ -1,4 +1,11 @@
 services:
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    ports:
+      - "6379:6379"
+    volumes:
+      - redis_data:/data
   mongodb:
     image: mongo:7
     restart: unless-stopped
@@ -14,5 +21,6 @@ services:
     volumes:
       - chroma_data:/data
 volumes:
+  redis_data:
   mongo_data:
   chroma_data:
