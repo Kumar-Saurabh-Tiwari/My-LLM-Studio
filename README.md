@@ -4,6 +4,90 @@ LocalAI Studio is a local-first AI workspace for running, managing, and using Ol
 
 ![LocalAI Studio dashboard](./assets/dashboard.png)
 
+## Application architecture
+
+```mermaid
+flowchart LR
+  Browser["React 19 web client\nHTTPS / Vite"]
+  Backend["Express API\nAES-256-GCM auth"]
+  Redis["Redis 7\nCache + concurrency guards"]
+  Mongo["MongoDB 7\nUser-scoped records"]
+  Ollama["Ollama\nLocal chat + vision models"]
+  OCR["Tesseract + pdf-parse\nLocal OCR"]
+  Files["data/records\nSaved uploads"]
+
+  Browser -->|"Authenticated API requests"| Backend
+  Browser -->|"SpeechSynthesis + Web Speech"| Browser
+  Backend -->|"Chat / model requests"| Ollama
+  Backend -->|"OCR / extraction"| OCR
+  Backend -->|"Cache reads + semaphores"| Redis
+  Backend -->|"Searchable records"| Mongo
+  Backend -->|"Upload metadata + previews"| Files
+  Redis -. "Cache miss / reconnect fallback" .-> Backend
+```
+
+### Feature design
+
+```mermaid
+mindmap
+  root((LocalAI Studio))
+    Dashboard
+      CPU
+      RAM
+      GPU
+      Disk
+      Network
+      Ollama usage
+    AI workspaces
+      AI Chat
+      Jarvis voice
+      AI Analyzer
+      OCR Scanner
+      Document Intelligence
+      Code Assistant
+    Persistence
+      MongoDB records
+      Saved uploads
+      Conversation history
+      Markdown export
+      JSON export
+    Performance
+      Redis exact cache
+      SHA-256 file deduplication
+      Queue semaphores
+      Streaming NDJSON
+      Parallel text and speech
+    Storage
+      Windows quick access
+      Read-only preview
+      Downloads
+      Records drawer
+```
+
+### Jarvis streaming design
+
+```mermaid
+sequenceDiagram
+  actor User
+  participant Browser
+  participant Express
+  participant Ollama
+  participant Speech as Browser SpeechSynthesis
+
+  User->>Browser: Speak or type a request
+  Browser->>Express: Stream /api/chat
+  Express->>Ollama: Ollama NDJSON stream
+  loop Each generated chunk
+    Ollama-->>Express: Generated token group
+    Express-->>Browser: NDJSON chunk
+    Browser->>Browser: Append visible text
+    Browser->>Browser: Build speech chunk
+    Browser->>Speech: Speak available sentence/chunk
+  end
+  Speech-->>Browser: Utterance ended
+  Browser->>Browser: Continue queued speech chunks
+```
+
 ## What the project is for
 
 LocalAI Studio is designed for users who want to experiment with and operate local LLMs without sending ordinary prompts to a hosted third-party service. It is useful for:
@@ -41,6 +125,8 @@ The app is not a hosted SaaS or a replacement for Ollama; it is a management and
 Voice recognition uses the browser's Web Speech service and may send audio to that provider. Spoken replies start while Ollama is still generating text. Jarvis uses an installed browser voice, preferring a male-sounding voice when one is available; it does not imitate a specific actor or character. Web search is opt-in; enabling it sends each prompt to DuckDuckGo. Instant answers may be incomplete, and a direct, clickable search link is shown when none are found.
 
 Enable **Always-on Jarvis** under Settings to use the “Hey Jarvis” wake phrase across the app. Listening pauses when the app tab is hidden and resumes when it is visible; a browser may still restrict microphone recognition. Settings also lets you hide or show the floating Talk button. During speech, Jarvis keeps one recognition session available for “stop” or a new spoken request, filters likely speech-synthesis echo, and returns to listening after it speaks.
+
+Jarvis and chat voice conversation now process visible text and speech concurrently. Ollama streams NDJSON token groups through Express, the chat UI appends text immediately, and the voice queue starts SpeechSynthesis as soon as a sentence or a safe long-fragment boundary is available—about 96 characters or 12 words instead of waiting for the complete answer. Short final fragments are spoken when Ollama ends the stream. The remaining chunks continue speaking as they arrive, while the browser filters echo and supports interruption.
 
 ### Document and image tools
 

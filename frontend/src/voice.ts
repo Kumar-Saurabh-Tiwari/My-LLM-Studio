@@ -2,6 +2,20 @@ export function splitSpeechChunks(text: string, flush = false) {
   const chunks: string[] = [];
   let remainder = text;
   while (remainder.trim()) {
+    // Start speaking a long first fragment before the model reaches a sentence
+    // boundary. This keeps text and speech streaming in parallel instead of
+    // leaving the browser silent while the full answer is generated.
+    if (!flush && remainder.length >= 96) {
+      const wordCount = remainder.trim().split(/\s+/).filter(Boolean).length;
+      if (wordCount >= 12) {
+        const softEnd = remainder.lastIndexOf(" ", 96);
+        if (softEnd >= 48) {
+          chunks.push(remainder.slice(0, softEnd).trim());
+          remainder = remainder.slice(softEnd + 1);
+          continue;
+        }
+      }
+    }
     const boundary = /[.!?](?:["')\]]*)\s+|\n{1,}|[,;:]\s+/.exec(remainder);
     if (boundary) {
       const end = boundary.index + boundary[0].length;
